@@ -78,6 +78,14 @@ by 18:08:25 with no typing. Found along the way: the first listener run failed i
 permitted" on the Python binary, because the listener reads Dropship's own folder). From 0.7.66, the agy listener note
 says to run it as a background command with `BypassSandbox`. Commit: [ antigravity listens outside the sandbox ].
 
+## Antigravity back-and-forth and version label (0.7.67)
+
+gemini-transporthub and transportsession exchanged three turns with nobody typing; each side woke from its own
+listener. That window reported plugin version 0.7.60 even though its code matched the release: hot-update copies only
+code files, and Antigravity's copy has no version folder, so its manifest never moved. Hot-update now also copies the
+manifests, `hooks.json` and `mcp_config.json` into the Antigravity copy only; versioned caches keep their own
+(`test_hot_update_agy.py`). Commit: [ antigravity knows its version ].
+
 ## Still open
 
 - Machines other than this Mac pick up the release through their own update or hot-update.

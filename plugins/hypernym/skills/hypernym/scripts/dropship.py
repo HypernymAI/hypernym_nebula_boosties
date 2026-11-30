@@ -3498,6 +3498,9 @@ def cache_version(d: Path) -> tuple:
         return (0,)
 
 
+AGY_MANIFEST_FILES = ('.antigravity-plugin/plugin.json', '.claude-plugin/plugin.json', 'hooks.json', 'mcp_config.json')
+
+
 def hot_update(managers: bool = True) -> str:
     lines = []
     before = plugin_caches()                     # Codex's `plugin add` DELETES the old version folder, which open
@@ -3537,7 +3540,9 @@ def hot_update(managers: bool = True) -> str:
         if d == newest:
             continue
         changed = False
-        for pattern in HOT_FILES_GLOB:
+        # Antigravity's copy has no version folder: its manifests and hook/MCP config ARE its version, so they follow too
+        agy_copy = d.parent.name == 'plugins' and d.parent.parent.name == 'config' and '.gemini' in d.parts
+        for pattern in HOT_FILES_GLOB + (AGY_MANIFEST_FILES if agy_copy else ()):
             for src in newest.glob(pattern):
                 dst = d / src.relative_to(newest)
                 if not dst.parent.exists():
