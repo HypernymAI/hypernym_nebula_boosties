@@ -151,12 +151,12 @@ def test_sessions_targeted_routing(a, b, c, d):
     check('can you run the FN7 test?' in got, f'build did not get it: {got!r}')
     check('#alice/transportsession' in got, f'sender session missing: {got!r}')
     check('You are #bob/build' in got, f'build not told its own address: {got!r}')
-    check(chat.got() == '', 'chat (even as the default) must NOT get a message addressed to build')
+    check('can you run the FN7 test?' not in chat.got(), 'chat (even as the default) must NOT get a message addressed to build')
     # bare reply follows the thread back to transport only
     r = build.send('#alice all green')
     wait(lambda: any(m['body'] == 'all green' for m in a.inbox()), 10, 'alice receives reply')
     check('all green' in transport.got(), 'transport (the thread) must get the reply')
-    check(other.got() == '', 'other window must NOT get it')
+    check('all green' not in other.got(), 'other window must NOT get it')
 
 
 def test_sessions_unknown_name_refused(a, b, c, d):
@@ -284,7 +284,9 @@ def test_borg_mode(a, b, c, d):
     off = drone.send('hypernym dropship borg off')
     check('borg off' in off, off)
     check(not json.loads((a.home / 'sessions' / 'a-drone-15.json').read_text())['borg'], 'borg off is remembered')
-    check(drone.prompt('normal again') == {}, 'no more borg reminders after borg off')
+    after = drone.prompt('normal again')
+    ctx_after = after['hookSpecificOutput']['additionalContext'] if after else ''
+    check('BORG MODE' not in ctx_after, f'no more borg reminders after borg off: {ctx_after}')
 
 
 def test_mcp_wait_never_blocks_a_send(a, b, c, d):

@@ -67,8 +67,18 @@ class Passive(unittest.TestCase):
                 self.assertEqual(d.borg_stop({'session_id': 'drone'}), '', 'a running listener needs nothing')
         rec(transcript='/Users/x/.codex/sessions/rollout-x.jsonl')
         self.assertEqual(d.borg_stop({'session_id': 'drone'}), '', 'codex is woken by the courier')
-        rec(borg=False)
-        self.assertEqual(d.borg_stop({'session_id': 'drone'}), '', 'not borg: nothing')
+        rec(borg=False, exposed=False)
+        self.assertEqual(d.borg_stop({'session_id': 'drone'}), '', 'not added: nothing')
+
+    def test_every_added_session_keeps_a_listener_not_only_borg(self):
+        rec(borg=False, host=4242)
+        with patch.object(d, 'pid_alive', lambda p: p == 4242), patch.object(d, '_run', lambda argv: 'claude'):
+            self.assertEqual(json.loads(d.borg_stop({'session_id': 'drone'}))['decision'], 'block')
+            note = d.listener_note(d.session_record('drone'), 'drone')
+            self.assertIn('run_in_background: true', note)
+            self.assertIn('listen drone', note)
+            with patch.object(d, 'listening', lambda sid: True):
+                self.assertEqual(d.listener_note(d.session_record('drone'), 'drone'), '', 'running: nothing to say')
 
     def test_a_borg_listen_wait_returns_at_once(self):
         rec(host=4242)

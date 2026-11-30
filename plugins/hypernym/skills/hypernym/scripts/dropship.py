@@ -3118,6 +3118,19 @@ def borg_note(rec: dict, sid: str = '') -> str:
                    f'start Claude Code with: {CHANNEL_CMD}) ') + tail
 
 
+def listener_note(rec: dict, sid: str) -> str:
+    """For an ADDED session that is not in borg mode: keep the background listener running so mail and replies wake
+    it. '' when nothing is needed (Codex is woken by the courier, a channel window gets pushes, or it's running)."""
+    if not rec['exposed'] or borg_mode(rec) != 'listen' or listening(sid):
+        return ''
+    how = ('as a BACKGROUND command (do not wait for it)' if 'host_app' in rec and rec['host_app'] == 'agy'
+           else 'with the Bash tool and run_in_background: true')
+    return ('<dropship-listener>\nThis session is on Dropship but its background listener is not running, so mail and '
+            f'replies would not reach it until your user types. Start it now, {how}, then carry on:\n{listen_cmd(sid)}\n'
+            'When it finishes it prints the message: show your user what came in and answer it if it is addressed to '
+            'you, then start it again the same way. Keep only one.\n</dropship-listener>')
+
+
 def borg_stop(event: dict) -> str:
     """Claude Code Stop hook: a listen-mode borg session that is about to go idle WITHOUT a running listener is told to
     (re)start it — the automatic re-arm. Never twice in a row (stop_hook_active), never for push/codex sessions."""
@@ -3128,10 +3141,10 @@ def borg_stop(event: dict) -> str:
     if 'stop_hook_active' in event and event['stop_hook_active']:
         return ''
     rec = session_record(sid)
-    if not rec['borg'] or not rec['exposed'] or borg_mode(rec) != 'listen' or listening(sid):
+    if not rec['exposed'] or borg_mode(rec) != 'listen' or listening(sid):
         return ''
     return json.dumps({'decision': 'block', 'reason': (
-        'Dropship borg: your background listener is not running, so mail would not wake you. Start it now with the Bash '
+        'Dropship: your background listener is not running, so mail would not wake you. Start it now with the Bash '
         f'tool and run_in_background: true (Antigravity: as a background command) — {listen_cmd(sid)} — then end '
         'your turn without commentary.')})
 
@@ -3255,6 +3268,9 @@ def hook_prompt(raw: str) -> str:
             r_ = session_record(sid)
             r_['title'], r_['name'] = arg, name
             save(SESSIONS / f'{_sid(sid)}.json', r_)
+        if verb == 'add':
+            res_add = set_exposed(sid, True)
+            return through(approval_note(res_add) + '\n' + listener_note(session_record(sid), _sid(sid)))
         result = (set_exposed(sid, True) if verb == 'add' else set_exposed(sid, False) if verb == 'remove'
                   else sessions_text() if verb == 'sessions' else awake(arg) if arg
                   else 'Dropship: say which session, e.g. "hypernym dropship awake scout".')
@@ -3269,9 +3285,10 @@ def hook_prompt(raw: str) -> str:
         ctx = (as_context(new, addr(me, rec['name']), rec['name']) + '\n' if new else '') + borg_note(rec, _sid(sid)) + \
             '\nHandle your user\'s prompt first.'
         return through(ctx)
-    if not new:
+    note = listener_note(rec, _sid(sid))
+    if not new and not note:
         return ''
-    return through(as_context(new, addr(me, rec['name']), rec['name']))
+    return through((as_context(new, addr(me, rec['name']), rec['name']) + '\n' if new else '') + note)
 
 
 HELD_STATE = HOME / 'held.json'       # {inbox line: 'released' | 'deleted'}
