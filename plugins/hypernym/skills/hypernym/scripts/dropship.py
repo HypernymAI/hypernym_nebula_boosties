@@ -615,6 +615,22 @@ def codex_title(sid: str, transcript: str) -> str:
     return title
 
 
+AGY_HOME = Path(os.environ['DROPSHIP_AGY_HOME']) if 'DROPSHIP_AGY_HOME' in os.environ else \
+    Path.home() / '.gemini' / 'antigravity-cli'
+
+
+def agy_title(sid: str, transcript: str) -> str:
+    """Antigravity's /rename title: annotations/<conversation id>.pbtxt holds `title:"…"`."""
+    if '/antigravity' not in transcript.replace('\\', '/') or not re.fullmatch(r'[0-9a-fA-F-]{8,64}', sid):
+        return ''
+    try:
+        text = (AGY_HOME / 'annotations' / f'{sid}.pbtxt').read_text(errors='replace')
+    except OSError:
+        return ''
+    m = re.search(r'title:\s*"((?:[^"\\]|\\.)*)"', text)
+    return clean(re.sub(r'\\(.)', r'\1', m.group(1)), 80) if m else ''
+
+
 def register(sid: str, transcript: str, cwd: str) -> dict:
     """Refresh this session's record: its /rename name (read incrementally from the transcript), cwd, last use."""
     r = session_record(sid)
@@ -634,7 +650,7 @@ def register(sid: str, transcript: str, cwd: str) -> dict:
             r['scan'] = f.tell()
     except OSError:
         pass
-    title = codex_title(sid, r['transcript'])
+    title = codex_title(sid, r['transcript']) or agy_title(sid, r['transcript'])
     if title:
         r['title'] = title
     r['name'], r['cwd'], r['seen'] = slug(r['title'], sid), cwd or r['cwd'], time.time()   # title kept across calls

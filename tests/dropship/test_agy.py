@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 os.environ['DROPSHIP_HOME'] = tempfile.mkdtemp(prefix='dropship-agy-')
+os.environ['DROPSHIP_AGY_HOME'] = tempfile.mkdtemp(prefix='agy-home-')
 for k in ('DROPSHIP_SESSION', 'DROPSHIP_AS', 'DROPSHIP_MCP_PID', 'CODEX_THREAD_ID'):
     os.environ.pop(k, None)
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'plugins' / 'hypernym' / 'skills' / 'hypernym' / 'scripts'))
@@ -75,6 +76,17 @@ class AgyAdapter(unittest.TestCase):
             self.assertEqual(agy_hook.handle(payload('Stop', fullyIdle=True, continuationActive=True)), {},
                              'never twice in a row')
             self.assertIn('BACKGROUND command', d.borg_note(d.session_record(CONV), CONV), 'agy wording')
+
+    def test_rename_title_becomes_the_session_name(self):
+        ann = Path(os.environ['DROPSHIP_AGY_HOME']) / 'annotations'
+        ann.mkdir(parents=True, exist_ok=True)
+        (ann / f'{CONV}.pbtxt').write_text('title:"gemini-finalnight7-prime"')
+        ev = payload('PreInvocation', invocationNum=0, lastUserInput='hypernym dropship add',
+                     transcriptPath=f'/u/.gemini/antigravity-cli/brain/{CONV}/.system_generated/logs/transcript_full.jsonl')
+        out = agy_hook.handle(ev)
+        self.assertIn('#' + d.identity()['name'] + '/gemini-finalnight7-prime',
+                      out['injectSteps'][0]['systemMessage']['systemMessage'])
+        self.assertEqual(d.session_record(CONV)['name'], 'gemini-finalnight7-prime')
 
     def test_garbage_never_breaks_the_conversation(self):
         self.assertEqual(agy_hook.handle({}), {})
