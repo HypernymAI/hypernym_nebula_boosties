@@ -637,7 +637,7 @@ def register(sid: str, transcript: str, cwd: str) -> dict:
     title = codex_title(sid, r['transcript'])
     if title:
         r['title'] = title
-    r['name'], r['cwd'], r['seen'] = slug(r['title'], sid), cwd or r['cwd'], time.time()
+    r['name'], r['cwd'], r['seen'] = slug(r['title'], sid), cwd or r['cwd'], time.time()   # title kept across calls
     term = terminal_of_session()
     if term['tty']:
         r['pid'], r['tty'], r['app'] = term['pid'], term['tty'], term['app'] or r['app']
@@ -686,7 +686,7 @@ def terminal_of_session() -> dict:
     return {'pid': 0, 'tty': '', 'app': ''}
 
 
-HOST_APPS = ('claude', 'codex', 'claude.exe', 'codex.exe')
+HOST_APPS = ('claude', 'codex', 'agy', 'claude.exe', 'codex.exe', 'agy.exe')
 
 
 def _win_processes() -> dict:
@@ -3093,7 +3093,9 @@ def borg_note(rec: dict, sid: str = '') -> str:
     if sid and listening(sid):
         return head + ('your background Dropship listener is running; when mail arrives it finishes and wakes you with the '
                        'message. Then restart it exactly as its output says. ') + tail
-    return head + ('START YOUR BACKGROUND LISTENER NOW (once): run this with the Bash tool and run_in_background: true —\n'
+    how = ('as a BACKGROUND command (do not wait for it)' if 'host_app' in rec and rec['host_app'] == 'agy'
+           else 'with the Bash tool and run_in_background: true')
+    return head + (f'START YOUR BACKGROUND LISTENER NOW (once): run this {how} —\n'
                    + (listen_cmd(sid) if sid else 'dropship.py listen <session id>') +
                    '\nIt finishes when mail arrives and wakes you with the message; after answering, start it again the '
                    'same way. Never run it in the foreground and keep only one. (For no listener at all, your user can '
@@ -3114,7 +3116,8 @@ def borg_stop(event: dict) -> str:
         return ''
     return json.dumps({'decision': 'block', 'reason': (
         'Dropship borg: your background listener is not running, so mail would not wake you. Start it now with the Bash '
-        f'tool and run_in_background: true — {listen_cmd(sid)} — then end your turn without commentary.')})
+        f'tool and run_in_background: true (Antigravity: as a background command) — {listen_cmd(sid)} — then end '
+        'your turn without commentary.')})
 
 
 def set_borg(sid: str, on: bool) -> dict:
@@ -3228,6 +3231,14 @@ def hook_prompt(raw: str) -> str:
         return through(approval_note(result))
     if cmd:                                             # instant commands; nothing typed is ever SENT by the hook
         verb, arg = cmd.group(1).lower(), (cmd.group(2) or '').strip()
+        if verb == 'add' and arg and not arg.startswith('dsp1-'):
+            name = slug(arg, sid)
+            if name != arg.lower() or not SESSION_RE.match(name):
+                return through(approval_note('Dropship: a session name is 1–32 lowercase letters, digits, . _ - '
+                                             '(e.g. hypernym dropship add billing-api).'))
+            r_ = session_record(sid)
+            r_['title'], r_['name'] = arg, name
+            save(SESSIONS / f'{_sid(sid)}.json', r_)
         result = (set_exposed(sid, True) if verb == 'add' else set_exposed(sid, False) if verb == 'remove'
                   else sessions_text() if verb == 'sessions' else awake(arg) if arg
                   else 'Dropship: say which session, e.g. "hypernym dropship awake scout".')
@@ -3426,6 +3437,9 @@ def plugin_caches() -> list:
         for d in sorted(root.glob('*/hypernym/*')):
             if (d / 'skills' / 'hypernym' / 'scripts' / 'dropship.py').exists():
                 out.append(d)
+    agy = Path.home() / '.gemini' / 'config' / 'plugins' / 'hypernym'     # Antigravity (no version folders)
+    if 'DROPSHIP_PLUGIN_CACHES' not in os.environ and (agy / 'skills' / 'hypernym' / 'scripts' / 'dropship.py').exists():
+        out.append(agy)
     return out
 
 

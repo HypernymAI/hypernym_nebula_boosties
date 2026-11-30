@@ -1,0 +1,25 @@
+{
+  "hypernym": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"./skills/hypernym/scripts/agy_hook.py\"",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"./skills/hypernym/scripts/agy_hook.py\"",
+        "timeout": 15
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"./skills/hypernym/scripts/agy_hook.py\"",
+        "timeout": 10
+      }
+    ]
+  }
+}

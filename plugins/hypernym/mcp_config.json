@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "hypernym": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "py=python3; $py -c 1 2>/dev/null || py=python; exec $py \"$(pwd)/skills/hypernym/scripts/hypernym_mcp_server.py\""
+      ]
+    }
+  }
+}

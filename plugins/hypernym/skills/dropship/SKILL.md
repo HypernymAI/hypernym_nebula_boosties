@@ -23,6 +23,14 @@ home Wi-Fi, or anywhere after a one-time pairing. There are no tokens, URLs or a
   and the other side's agent runs "hypernym pair <code>".
 - **The status bar** shows Neptune (the speed-blimp with googly eyes) and each friend as a coloured `#name`.
 
+## Antigravity (agy)
+
+In Antigravity, Dropship's tools, this skill and its hooks come from the hypernym plugin. Mail for your
+conversation and the results of typed `hypernym dropship …` commands arrive as a system message at the start of your
+user's next prompt. Antigravity has no `/rename`: your user names and adds this conversation by typing
+`hypernym dropship add <name>`. In borg mode, start the background listener as a **background command** when the borg
+note says so; it finishes when mail arrives, which wakes the conversation.
+
 ## Joining Dropship (every session, first)
 
 A session can't send, read, wait or receive anything until it is **added**. Nothing arrives in a window that isn't.
