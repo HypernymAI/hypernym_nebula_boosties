@@ -191,7 +191,7 @@ class AccessTests(unittest.TestCase):
         out = json.loads(prompt('hypernym dropship approve nick the Granite write-up'))
         ctx = out['hookSpecificOutput']['additionalContext']
         self.assertNotIn('decision', out, 'not blocked: a blocked prompt is put back in the input box')
-        self.assertIn('ALREADY handled', ctx)
+        self.assertIn('already carried it out', ctx)
         self.assertIn('Granite', ctx)
         f = d.load(d.FRIENDS, {})[NICK]
         self.assertEqual(d.approval_for(f, 'the granite write-up'), 'the Granite write-up')

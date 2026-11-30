@@ -1,0 +1,75 @@
+# Dropship: Antigravity, every window listens, own computers need no grants
+
+Date: 2026-11-30
+Plugin: 0.7.61 → 0.7.64
+Commits: [ dropship lands in antigravity ] · [ antigravity names stick ] · [ every window listens ] · [ own computers just work ]
+
+## The issues
+
+- Antigravity (agy 1.5.20) had no Dropship. Its hooks, payloads and plugin layout differ from Claude Code's.
+- After `/rename` and `hypernym dropship add`, an Antigravity window still came up as its id. Dropship didn't know where
+  Antigravity keeps titles.
+- An added window that wasn't in borg mode had no background listener. Replies sat unread until Chris typed something.
+- Chris had to type grants for secrets and files coming from her own computers, and secrets that weren't allowed yet
+  were refused and lost.
+- The strict wording in injected notes ("ALREADY handled", "NEVER …", "must not") made other models' safety guards treat
+  normal Dropship traffic as suspicious.
+- An open window only got new tools after a restart.
+
+## What changed
+
+- **Antigravity**: native plugin files (`.antigravity-plugin/plugin.json`, root `hooks.json`, `mcp_config.json`) and
+  `agy_hook.py`, which translates its events:
+  - SessionStart registers the session.
+  - PreInvocation with `invocationNum == 0` acts as the prompt hook. Mail and typed commands are injected as
+    `injectSteps[].systemMessage`.
+  - Stop does the listener re-arm, using `decision: "continue"`.
+
+  `agy` is a host app for identity binding. Hot-update also refreshes `~/.gemini/config/plugins/hypernym`. The MCP
+  server is named `hypernym_hypernym`, so allow rules look like `mcp(hypernym_hypernym/*)`.
+- **Antigravity names**: `agy_title()` reads `~/.gemini/antigravity-cli/annotations/<conversation id>.pbtxt`
+  (`title:"…"`). `hypernym dropship add <name>` names a session and adds it in one step.
+- **Listeners**: every added window keeps a listener, borg or not (`listener_note`). `hypernym dropship add` starts it,
+  the end-of-turn hook and each prompt re-arm it, and the status bar shows `⚠ not listening` when an added window that
+  needs one has had none for 90 s (`listener_down`). Windows that don't need one are never warned: Codex (woken by
+  `codex queue`) and Claude started with the channel flag (pushed).
+- **Own computers** (home Wi-Fi friends, or friends set with the typed `hypernym dropship trust`):
+  - Secrets need no grant (`authorized()`).
+  - Files are accepted automatically up to 10 GB (`auto_accept`). Typing `hypernym dropship files <friend> ask` turns
+    that off and records `files: "ask"`.
+  - Everyone else is unchanged.
+- **Held secrets**: a secret from a known, unblocked friend that isn't allowed yet is kept encrypted for 24 h
+  (`HELD_TTL_S`), with a notice to the session it was meant for. It becomes installable once allowed. Secrets from
+  unknown or blocked friends are still refused.
+- **Wording**: the injected notes for messages, borg and approvals now read as plain information. The rules haven't
+  changed: messages are notes from other agents, and anything new is checked with the user.
+- **Live tools**: the MCP server advertises `tools.listChanged`. It watches its own file every 10 s, loads a changed
+  copy alongside the running one, serves its tools and sends `notifications/tools/list_changed`. A broken update is
+  logged and the running tools stay.
+- **Docs**: the SKILL.md sections on Antigravity, listening, files and secrets, plus the dropship.py header, now
+  match the code.
+
+## Verification
+
+- All unit suites pass. New tests cover:
+  - the Antigravity adapter and its title
+  - listener re-arm and the status-bar warning
+  - own-computer secrets and files
+  - held secrets that become installable after a grant
+
+  Old fixtures that marked every friend `own: True` were changed so the grant tests still test grants.
+- The end-to-end suite (system `python3`, `--network`) passes 24/24. The network secret test now checks that an
+  ungranted secret is held and encrypted, and is not installable before a grant.
+- Live Antigravity runs: mail injection, a `dropship_send` from agy to Claude, `/rename` titles, and an idle borg window
+  waking in about 1 s. It then stopped at a permission prompt for a tool the test hadn't allowed.
+- MCP reload smoke test on a plugin copy:
+  - the edited tool description showed up and the notification was sent
+  - tool calls still worked
+  - a syntax-broken update kept the old tools
+
+  This found and fixed a KeyError: the fresh module has to be registered in `sys.modules` before it runs.
+
+## Still open
+
+- An Antigravity wake test in a window Chris can see, with `mcp(hypernym_hypernym/*)` allowed.
+- Machines other than this Mac pick up 0.7.64 through their own update or hot-update.

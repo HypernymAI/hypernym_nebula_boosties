@@ -3,6 +3,7 @@
 
     tests/dropship/.run/venv/bin/python tests/dropship/test_secret.py
 """
+import base64
 import hashlib
 import json
 import os
@@ -31,8 +32,9 @@ ALICE, MALLORY, S1, S2 = 'a' * 16, 'b' * 16, 'sess-one', 'sess-two'
 
 
 def reset_friends(grant=True):
-    f = {ALICE: {'name': 'alice', 'pub': 'x', 'box': 'y', 'own': True},
-         MALLORY: {'name': 'mallory', 'pub': 'x', 'box': 'y', 'own': True}}
+    # not the person's own computers (those need no grant): reach both sessions, secrets only with a grant
+    f = {ALICE: {'name': 'alice', 'pub': 'x', 'box': 'y', 'scope': [S1, S2]},
+         MALLORY: {'name': 'mallory', 'pub': 'x', 'box': 'y', 'scope': [S1, S2]}}
     if grant:
         f[ALICE]['secrets'] = [{'session': '*', 'dest': '*'}]
     d.save(d.FRIENDS, f)
@@ -111,6 +113,42 @@ class SecretTests(unittest.TestCase):
         with self.assertRaises(ValueError):                          # grant revoked since arrival
             ds.install('sx_0000000000000007', str(WORK / 'w.key'), sid=S1)
         self.assertIn('(none)', ds.pending(S1), 'revoked items are not listed either')
+
+    def test_own_computer_needs_no_grant(self):
+        reset_friends(grant=False)
+        self.assertNotEqual(ds.authorized(ALICE, S1, str(WORK / 'x')), '', 'a friend without a grant')
+        f = d.load(d.FRIENDS, {})
+        f[ALICE].pop('scope')
+        f[ALICE]['own'] = True
+        d.save(d.FRIENDS, f)
+        self.assertEqual(ds.authorized(ALICE, S1, str(WORK / 'x')), '', 'own computer: no grant to type')
+        self.assertEqual(ds.authorized(ALICE, S2, str(WORK / 'y')), '')
+        d.set_policy('alice', blocked=True)
+        self.assertNotEqual(ds.authorized(ALICE, S1, str(WORK / 'x')), '', 'blocked still wins')
+
+    def test_not_yet_allowed_secret_is_held_not_dropped(self):
+        reset_friends(grant=False)
+
+        class C:
+            mail = None
+        data = b'held-value'
+        payload = json.dumps({'t': 'dsp-secret/1', 'id': 'sx_00000000000000a1', 'label': 'api', 'size': len(data),
+                              'sha': hashlib.sha256(data).hexdigest(), 'data': base64.b64encode(data).decode()})
+        ds.secret_in(C(), ALICE, 'alice', payload, 'one')
+        meta_p, enc_p = ds._staged(ALICE, 'sx_00000000000000a1')
+        self.assertTrue(enc_p.exists(), 'kept, encrypted')
+        self.assertNotIn(data, enc_p.read_bytes())
+        meta = json.loads(meta_p.read_text())
+        self.assertTrue(meta['held'])
+        self.assertGreater(meta['expires'], time.time() + 23 * 3600, 'held for a day')
+        notes = [m for m in d.inbox() if 'sx_00000000000000a1' in m['body']]
+        self.assertTrue(notes and 'is held' in notes[-1]['body'] and 'held-value' not in notes[-1]['body'])
+        with self.assertRaises(ValueError):
+            ds.install('sx_00000000000000a1', str(WORK / 'h.key'), sid=S1)
+        ds.grant('alice', True, session='one', dest=str(WORK))
+        self.assertIn('Receipt', ds.install('sx_00000000000000a1', str(WORK / 'h.key'), sid=S1),
+                      'installable once allowed')
+        self.assertEqual((WORK / 'h.key').read_bytes(), data)
 
     def test_grant_is_scoped_to_session_and_destination(self):
         reset_friends(grant=False)

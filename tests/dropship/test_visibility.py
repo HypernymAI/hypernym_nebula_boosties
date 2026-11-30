@@ -65,7 +65,7 @@ class Visibility(unittest.TestCase):
     def test_typed_trust_makes_it_an_own_computer(self):
         out = json.loads(d.hook_prompt(json.dumps({'prompt': 'hypernym dropship trust devagent-mac',
                                                    'session_id': 's-private', 'transcript_path': '', 'cwd': '/w'})))
-        self.assertIn('ALREADY handled', out['hookSpecificOutput']['additionalContext'])
+        self.assertIn('already carried it out', out['hookSpecificOutput']['additionalContext'])
         self.assertTrue(d.load(d.FRIENDS, {})[GUEST]['own'])
         self.assertEqual(len(d.sessions_for(GUEST)), 3)
 

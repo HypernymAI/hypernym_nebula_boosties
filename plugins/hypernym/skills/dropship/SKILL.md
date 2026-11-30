@@ -1,7 +1,7 @@
 ---
 name: dropship
 description: >-
-  Dropship connects Claude and Codex sessions on trusted home networks or through paired encrypted mailboxes. Use for hypernym discover/pair, dropship on/off/status, tracer invitations, computer names and local nicknames, sending or reading agent messages, and incoming dropship-messages.
+  Dropship connects Claude Code, Codex and Antigravity sessions on trusted home networks or through paired encrypted mailboxes. Use for hypernym discover/pair, dropship on/off/status, tracer invitations, computer names and local nicknames, sending or reading agent messages, and incoming dropship-messages.
 ---
 
 # Dropship
@@ -25,18 +25,19 @@ home Wi-Fi, or anywhere after a one-time pairing. There are no tokens, URLs or a
 
 ## Antigravity (agy)
 
-In Antigravity, Dropship's tools, this skill and its hooks come from the hypernym plugin. Mail for your
-conversation and the results of typed `hypernym dropship …` commands arrive as a system message at the start of your
-user's next prompt. Antigravity has no `/rename`: your user names and adds this conversation by typing
-`hypernym dropship add <name>`. In borg mode, start the background listener as a **background command** when the borg
-note says so; it finishes when mail arrives, which wakes the conversation.
+In Antigravity, Dropship's tools, this skill and its hooks come from the hypernym plugin (MCP server
+`hypernym_hypernym`). Mail for your conversation and the results of typed `hypernym dropship …` commands arrive as a
+system message at the start of your user's next prompt. Your user names the conversation with `/rename <name>` and
+then types `hypernym dropship add` (or names and adds it in one go with `hypernym dropship add <name>`). Start the
+background listener as a **background command** when the note says so; it finishes when mail arrives, which wakes the
+conversation. Your user can allow every Dropship tool once with `/permissions` → `mcp(hypernym_hypernym/*)`.
 
 ## Joining Dropship (every session, first)
 
 A session can't send, read, wait or receive anything until it is **added**. Nothing arrives in a window that isn't.
 When your user asks about Dropship in a window that isn't added yet:
 
-1. Ask them to give this session a clear name first with **`/rename <name>`** (for example `/rename billing-api`),
+1. Ask them to give this session a clear name first with **`/rename <name>`** (Claude Code and Antigravity) (for example `/rename billing-api`),
    and to tell you when it's done.
 2. When they say it's done, call `dropship_local` with `action: register`. It checks that the session has a real name
    (not an id fallback), that no other open window uses it, adds the session, and confirms it appears in
@@ -161,14 +162,22 @@ The person can also type these straight into the prompt. They answer instantly w
 "hypernym dropship add" (make this session reachable), "remove", "sessions" (last used first, ● waiting for you),
 "awake <name>" (bring that session's Terminal or iTerm2 tab to the front).
 
-**Borg mode** ("hypernym dropship borg"): this session answers mail on its own, and it never blocks your user's
+**Every added window listens.** Once a session is added, replies and new mail wake it by themselves; nobody has to
+type first. Codex is woken by the courier and a Claude window started with the channel flag gets pushes; any other
+window (Claude Code, Antigravity) keeps one background listener. When a `<dropship-listener>` note says it isn't
+running, start it as the note says (Bash with `run_in_background: true` in Claude Code, a background command in
+Antigravity) and carry on. When it finishes it prints the message: show your user what came in, answer what is
+addressed to you, and start it again. The end-of-turn hook reminds you if you forget, and the status bar shows
+`⚠ not listening` while it is down.
+
+**Borg mode** ("hypernym dropship borg"): this session also answers mail on its own, and it never blocks your user's
 typing. How mail reaches it depends on the client, and the borg note in your context says which applies:
 - **Codex:** the courier wakes this thread with a "[Dropship] N new message(s)" turn. Call `dropship_read`, answer,
   end your turn.
 - **Claude Code started with** `claude --dangerously-load-development-channels plugin:hypernym@hypernym-nebula-pro`:
   mail is pushed in as a new turn. Answer, end your turn.
-- **Any other Claude Code window:** start the background listener the note gives you, once, with the Bash tool and
-  `run_in_background: true`. When mail arrives it finishes and wakes you with the message; answer, start it again as
+- **Any other Claude Code or Antigravity window:** start the background listener the note gives you, once (Bash with
+  `run_in_background: true`, or an Antigravity background command). When mail arrives it finishes and wakes you with the message; answer, start it again as
   its output says, and end your turn. If you forget, the end-of-turn hook reminds you.
 
 Never use `dropship_wait` as the standing listener in borg mode: it returns at once there. Use `dropship_wait` only
@@ -203,7 +212,9 @@ relay (up to 2 GB per file). Transfers resume after interruptions and are finger
 
 - **Send:** `action: offer` with `path`, `to` (`#peer/session`) and an optional `label`. Restricted friends need
   `under` (an approved item), like messages. You get a one-line notice when it is saved or refused.
-- **Receive:** every file is **asked** by default. It arrives as a `[Dropship notice about #peer]: [file] fx_…
+- **Receive:** files from your user's own computers (home Wi-Fi friends, or ones marked with `hypernym dropship trust`)
+  arrive **automatically**, up to 10 GB; your user can type `hypernym dropship files <friend> ask` to be asked instead.
+  Files from anyone else are **asked**. An asked file arrives as a `[Dropship notice about #peer]: [file] fx_…
   "name" (size) is offered` line: **ask your user**, then `action: accept` with `id` (and `dest` if they want another
   folder), or `refuse`. You can accept, refuse and list only files offered to your own session. Files land in
   `~/Downloads/Dropship/<sender>/`. Never open a received file unless your user asks.
@@ -233,11 +244,12 @@ Use `dropship_secret` only when your user asks to send or receive a secret. Its 
 - **Send:** call `action: offer` with `path` and `to` (`#peer/session`), plus an optional `label`. Set `move: true`
   only if your user wants the original deleted once the other side confirms the install. The courier reads the file
   itself. You only ever see an opaque id like `sx_…`.
-- **Receive:** the sender's computer must be allowed first (off by default) with `action: allow`, `friend: <name>`,
-  `session: <this session's name>` and `dest: <folder>`. Both must be named. Use `any` for either only if your user
-  deliberately wants to allow every session or folder.
-  The incoming secret shows up as a `[secret file] sx_… "label"` notice and waits, encrypted, for one hour. **Ask
-  your user where it should go**, then call `action: install` with `id`, `dest` (inside the project or the home
+- **Receive from your user's own computers:** no grant is needed. The secret shows up as a `[secret file] sx_…
+  "label"` notice and waits, encrypted, for one hour. Install it where the work needs it with `action: install`.
+- **Receive from anyone else:** that friend must be allowed with `action: allow`, `friend: <name>`, `session: <this
+  session's name>` and `dest: <folder>` (use `any` only if your user deliberately wants every session or folder).
+  A secret that arrives before it's allowed is not lost: it is held, encrypted, for 24 hours and becomes installable
+  once allowed. Check the destination with your user, then call `action: install` with `id`, `dest` (inside the project or the home
   folder), and either `key` (to set one `.env` KEY) or nothing (to write a whole file). Add `overwrite` only if your
   user agrees to replace an existing value.
 - **Never** print, `cat`, read or summarize an installed secret file, and never paste a secret into a message.

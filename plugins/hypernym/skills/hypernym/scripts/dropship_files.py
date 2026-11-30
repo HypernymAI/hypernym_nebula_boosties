@@ -1022,8 +1022,9 @@ def auto_accept(friend: dict, size: int, cfg: dict) -> bool:
     friend is unscoped, unblocked, unrestricted, AND size <= files_auto_accept_max (10 GiB). Default: ask."""
     if not isinstance(friend, dict) or not friend:
         return False
-    if 'files' not in friend or friend['files'] != 'auto':
-        return False
+    flag = friend['files'] if 'files' in friend else ''
+    if flag != 'auto' and not (flag != 'ask' and d.own_computer(friend)):
+        return False                                     # own computers: automatic unless set to 'ask'
     if 'scope' in friend and friend['scope'] is not None:
         return False
     if 'blocked' in friend and friend['blocked']:

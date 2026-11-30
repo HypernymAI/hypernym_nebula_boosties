@@ -107,7 +107,7 @@ class Session:
             return self.m.cli('send', to, body, extra_env={'DROPSHIP_SESSION': self.sid})
         out = self.prompt(line)                  # handled by the hook first, then passed through with the result
         ctx = out['hookSpecificOutput']['additionalContext'] if out and 'hookSpecificOutput' in out else ''
-        assert 'ALREADY handled' in ctx and 'decision' not in out, f'{line!r} was not answered by Dropship: {out}'
+        assert 'already carried it out' in ctx and 'decision' not in out, f'{line!r} was not answered by Dropship: {out}'
         return ctx
 
     def wait(self, secs: int) -> str:
@@ -260,7 +260,7 @@ def test_borg_mode(a, b, c, d):
     out = drone.prompt('hypernym dropship borg')
     ctx = out['hookSpecificOutput']['additionalContext'] if out else ''
     check('BORG MODE is on' in ctx and 'run_in_background' in ctx and 'listen a-drone-15' in ctx
-          and 'NEVER call dropship_wait' in ctx, f'borg starts a background listener, never a blocking wait:\n{ctx}')
+          and 'use dropship_wait as the' in ctx, f'borg starts a background listener, never a blocking wait:\n{ctx}')
     rec = json.loads((a.home / 'sessions' / 'a-drone-15.json').read_text())
     check(rec['borg'] and rec['exposed'], 'borg makes the session reachable and remembers the mode')
     later = drone.prompt('unrelated question')['hookSpecificOutput']['additionalContext']
@@ -494,14 +494,18 @@ def test_network_secret_file(a, b, c, d):
     src = a.home / 'api.secret'
     src.write_text(SECRET + '\n')
     t = a.session('a-secret-20', 'Vault')
-    # carol has NOT granted alice yet: refused, nothing staged
+    # carol has NOT granted alice yet: HELD, encrypted (never dropped, never installable until allowed)
     out = a.cli('secret-offer', str(src), '#carol', '--label', 'API key', extra_env={'DROPSHIP_SESSION': t.sid})
     check(SECRET not in out and 'queued' in out, out)
-    time.sleep(12)
-    check(not list((c.home / 'secrets').glob('*-sx_*')) if (c.home / 'secrets').exists() else True,
-          'ungranted secret must not be staged')
+    held_id = re.search(r'(sx_[0-9a-f]{16})', out).group(1)
+    wait(lambda: list((c.home / 'secrets').glob(f'*-{held_id}.json')) if (c.home / 'secrets').exists() else [], 60,
+         'the ungranted secret is held')
+    held_meta = json.loads(next((c.home / 'secrets').glob(f'*-{held_id}.json')).read_text())
+    check(held_meta['held'] != '', f'marked held: {held_meta}')
+    check(SECRET.encode() not in next((c.home / 'secrets').glob(f'*-{held_id}.enc')).read_bytes(), 'held encrypted')
     keeper = c.session('c-keeper-21', 'Keeper')              # carol's session that receives it
     check('sent' in keeper.send('#alice hi from keeper'), 'carol\'s keeper says hello first (a connection)')
+    check(held_id not in c.cli('secret-list', '--session', 'keeper'), 'held: not installable before a grant')
     check('say which session' in c.cli('secret-allow', 'alice'), 'no implicit wildcard grants')
     check('accepting' in c.cli('secret-allow', 'alice', '--session', 'keeper', '--dest', str(c.home)), 'scoped grant')
     out = a.cli('secret-offer', str(src), '#carol', '--label', 'API key', '--move', extra_env={'DROPSHIP_SESSION': t.sid})

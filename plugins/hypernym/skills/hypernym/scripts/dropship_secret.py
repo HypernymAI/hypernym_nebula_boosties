@@ -45,6 +45,7 @@ SECRETS = d.HOME / 'secrets'
 SENT = SECRETS / 'sent'
 MAX_BYTES = 48 * 1024
 TTL_S = 3600
+HELD_TTL_S = 24 * 3600                 # a secret that isn't allowed yet is kept (encrypted) this long, never dropped
 ID_RE = re.compile(r'^sx_[0-9a-f]{16}$')
 PID_RE = re.compile(r'^[0-9a-f]{8,32}$')
 KEY_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,127}$')
@@ -179,6 +180,8 @@ def authorized(pid: str, owner: str, dest: str = '') -> str:
         return 'peer is blocked'
     if pol['scope'] is not None and owner not in pol['scope']:
         return 'outside its session scope'
+    if d.own_computer(friends[pid]):
+        return ''                                       # the person's own computers: no grant to type
     dest_s = str(Path(dest).resolve()) if dest else ''
     ok = [g for g in _grants(pid) if g['session'] in ('*', owner)
           and (not dest_s or g['dest'] == '*' or dest_s.startswith(g['dest'].rstrip(os.sep) + os.sep))]
@@ -326,9 +329,11 @@ def secret_in(courier, pid: str, name: str, body: str, to_s: str) -> None:
     owner = target_owner(pid, name, to_s)
     scoped = d.friend_policy(pid)['scope'] is not None
     why = authorized(pid, owner) if (owner or not scoped) else 'no target session in its scope'
-    if why:
+    friends_now = d.load(d.FRIENDS, {})
+    if why and (pid not in friends_now or d.friend_policy(pid)['blocked']):
         d.log(f'secret {tid} from {name} ({pid}) refused: {why}')
         return _receipt(courier, pid, tid, 'refused', '')
+    # not allowed YET (no grant, other session): kept encrypted and installable as soon as it is allowed
     data = base64.b64decode(p['data'])
     if len(data) != int(p['size']) or len(data) > MAX_BYTES or hashlib.sha256(data).hexdigest() != p['sha']:
         d.log(f'secret {tid} from {name} ({pid}) refused: integrity check failed')
@@ -341,13 +346,26 @@ def secret_in(courier, pid: str, name: str, body: str, to_s: str) -> None:
     _write_private(enc_p, nacl.secret.SecretBox(_local_key(pid, tid)).encrypt(data))
     label = d.clean(str(p['label']), 60)
     _write_private(meta_p, json.dumps({'id': tid, 'from': name, 'from_id': pid, 'label': label, 'size': len(data),
-                                       'sha': p['sha'], 'owner': owner, 'to_s': to_s,
-                                       'expires': time.time() + TTL_S}).encode())
-    d.append_inbox({'dir': 'in', 'via': 'mailbox', 'from': name, 'from_id': pid, 'from_s': '', 'to': d.identity()['name'],
+                                       'sha': p['sha'], 'owner': owner, 'to_s': to_s, 'held': why,
+                                       'expires': time.time() + (HELD_TTL_S if why else TTL_S)}).encode())
+    if why:
+        d.log(f'secret {tid} from {name} held, encrypted, until allowed ({why}; {len(data)} bytes)')
+        if owner:                                       # tell the session it was meant for (never its contents)
+            d.append_inbox({'dir': 'in', 'via': 'notice', 'from': name, 'from_id': pid, 'from_s': '',
+                            'to': d.identity()['name'], 'to_s': to_s, 'owner': owner, 'ts': time.time(),
+                            'body': f'[secret file] {tid} "{label}" ({len(data)} bytes) is held, encrypted, for '
+                                    f'{HELD_TTL_S // 3600} h: #{name} is not allowed to send secrets here yet. If your '
+                                    'user wants it, allow that friend with dropship_secret (action allow), then install '
+                                    'it. Its contents are never shown.'})
+        return
+    own = name and pid in friends_now and d.own_computer(friends_now[pid])
+    d.append_inbox({'dir': 'in', 'via': 'notice', 'from': name, 'from_id': pid, 'from_s': '', 'to': d.identity()['name'],
                     'to_s': to_s, 'owner': owner, 'ts': time.time(),
-                    'body': f'[secret file] {tid} "{label}" ({len(data)} bytes) is waiting, encrypted, for {TTL_S // 60} '
-                            f'min. Its contents are not shown. Ask your user where it goes, then: hypernym dropship '
-                            f'secret install {tid} <destination> [--key NAME]'})
+                    'body': f'[secret file] {tid} "{label}" ({len(data)} bytes) arrived encrypted'
+                            + (' from your own computer' if own else '') + f'; kept {TTL_S // 60} min. Install it where '
+                            'the work needs it with dropship_secret (action install, id, dest, key for one .env value)'
+                            + ('.' if own else ', after checking the destination with your user.')
+                            + ' Its contents are never shown.'})
     d.log(f'secret {tid} from {name} staged ({len(data)} bytes)')
 
 

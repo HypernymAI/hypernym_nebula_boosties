@@ -676,13 +676,63 @@ def run_call(message_id, name: str, arguments: dict, progress=None, thread_id=""
     CALL.thread_id = thread_id
     CALL.progress = progress
     try:
-        text, is_error = call_tool(name, arguments)
+        text, is_error = LIVE[0].call_tool(name, arguments)
     except KeyError as e:
         respond(message_id, error={'code': -32602, 'message': f"unknown tool or missing argument: {e}"})
         return
     except subprocess.TimeoutExpired:
         text, is_error = 'timed out', True
     respond(message_id, {'content': [{'type': 'text', 'text': text}], 'isError': is_error})
+
+
+# -- live tools: an updated plugin's new tools appear in an OPEN window, no restart ----------------------------------
+LIVE = [sys.modules[__name__]]          # the module whose TOOLS / call_tool are served (replaced after an update)
+_LIVE_KEY = [None]
+
+
+def _code_key() -> tuple:
+    try:
+        st = Path(__file__).stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
+
+def reload_tools() -> bool:
+    """If this script changed on disk (hot-update), load the new copy beside the running one, share the running state
+    with it, and serve ITS tool list and tool code from now on. True when the tools changed."""
+    key = _code_key()
+    if _LIVE_KEY[0] is None:
+        _LIVE_KEY[0] = key
+        return False
+    if key == _LIVE_KEY[0]:
+        return False
+    _LIVE_KEY[0] = key
+    import importlib.util
+    try:
+        spec = importlib.util.spec_from_file_location(f'hypernym_mcp_live_{key[0]}', str(Path(__file__)))
+        fresh = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = fresh                  # its own `LIVE = [sys.modules[__name__]]` needs this
+        spec.loader.exec_module(fresh)
+    except Exception as e:                               # noqa: BLE001 — a broken update never takes the server down
+        wait_log(f'tools: reload failed ({type(e).__name__}); keeping the running tools')
+        return False
+    for shared in ('CALL', 'RUNNING', 'OUT_LOCK', 'CLIENT', 'BACKLOG', 'ELICIT_SEQ'):
+        if hasattr(fresh, shared):
+            setattr(fresh, shared, globals()[shared])
+    before = json.dumps(LIVE[0].TOOLS, sort_keys=True)
+    LIVE[0] = fresh
+    return json.dumps(fresh.TOOLS, sort_keys=True) != before
+
+
+def tools_watch() -> None:
+    while True:
+        time.sleep(10)
+        if reload_tools():
+            with OUT_LOCK:
+                sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'}) + '\n')
+                sys.stdout.flush()
+            wait_log('tools: updated tool list announced (tools/list_changed)')
 
 
 def handle(message: dict) -> None:
@@ -711,17 +761,20 @@ def handle(message: dict) -> None:
         if 'protocolVersion' in params:
             if params['protocolVersion'] in SUPPORTED_PROTOCOLS:
                 version = params['protocolVersion']
-        caps = {'tools': {}, 'experimental': {'claude/channel': {}}}     # Claude Code: Dropship push (channels)
+        caps = {'tools': {'listChanged': True}, 'experimental': {'claude/channel': {}}}   # + Dropship push (channels)
         respond(message_id, {'protocolVersion': version, 'capabilities': caps, 'serverInfo': SERVER_INFO,
                              'instructions': CHANNEL_INSTRUCTIONS})
         if not CLIENT['codex']:
             threading.Thread(target=channel_push, daemon=True).start()
+        reload_tools()                                   # remember the code this window started with
+        threading.Thread(target=tools_watch, daemon=True).start()
         return
     if method == 'ping':
         respond(message_id, {})
         return
     if method == 'tools/list':
-        respond(message_id, {'tools': TOOLS})
+        reload_tools()
+        respond(message_id, {'tools': LIVE[0].TOOLS})
         return
     if method == 'tools/call':
         arguments = {}

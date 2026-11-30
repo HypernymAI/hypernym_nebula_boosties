@@ -69,7 +69,7 @@ def as_window(host):
 def courier():
     c = object.__new__(d.Courier)
     c.me, c.lock, c.stop = d.identity(), threading.Lock(), threading.Event()
-    c.file_threads, c.file_waiting, c.mail = {}, {}, None
+    c.file_threads, c.file_waiting, c.file_crashes, c.mail = {}, {}, {}, None
     c.friends, c.net, c.home, c.peers = d.load(d.FRIENDS, {}), {'ip': ''}, False, {}
     c.started = []
     c.start_file_thread_real = c.start_file_thread
@@ -108,7 +108,7 @@ class Base(unittest.TestCase):
         session('beta-sid', 'beta', 200)
         session('gamma-sid', 'gamma', 300, exposed=False)
         d.save(d.FRIENDS, {
-            NICK: {'name': 'nick', 'pub': PUB, 'box': 'k', 'own': True},
+            NICK: {'name': 'nick', 'pub': PUB, 'box': 'k', 'own': True, 'files': 'ask'},   # own, but set to ask
             RES: {'name': 'rita', 'pub': PUB, 'box': 'k', 'approvals': [], 'own': True},
             SCOPED: {'name': 'sam', 'pub': PUB, 'box': 'k', 'scope': ['alpha-sid'], 'scoped_by': 'tracer'},
             BLOCKED: {'name': 'bert', 'pub': PUB, 'box': 'k', 'blocked': True, 'own': True},
@@ -352,7 +352,7 @@ class TypedFilesFlag(Base):
         self.c.file_mail('file-offer', NICK, 'nick', json.dumps(offer), 'alpha')
         self.assertEqual(df.in_record(tid, NICK)['status'], 'pending', 'default: ask')
         ctx = self.typed('hypernym dropship files nick auto')
-        self.assertIn('ALREADY handled', ctx)
+        self.assertIn('already carried it out', ctx)
         self.assertEqual(d.load(d.FRIENDS, {})[NICK]['files'], 'auto')
         self.assertIn('files: auto', d.friends_text())
         tid, offer = make_offer()
@@ -360,10 +360,22 @@ class TypedFilesFlag(Base):
         self.assertEqual(df.in_record(tid, NICK)['status'], 'accepted')
         self.assertIn('accepted automatically', notices()[-1]['body'])
         self.typed('hypernym dropship files nick ask')
-        self.assertNotIn('files', d.load(d.FRIENDS, {})[NICK])
+        self.assertEqual(d.load(d.FRIENDS, {})[NICK]['files'], 'ask')
         tid, offer = make_offer()
         self.c.file_mail('file-offer', NICK, 'nick', json.dumps(offer), 'alpha')
         self.assertEqual(df.in_record(tid, NICK)['status'], 'pending')
+
+    def test_own_computer_is_automatic_by_default(self):
+        self.set_friend(NICK, files=None)
+        f = d.load(d.FRIENDS, {})
+        f[NICK].pop('files')
+        d.save(d.FRIENDS, f)
+        self.assertIn('auto (your own computer)', d.friends_text())
+        tid, offer = make_offer()
+        self.c.file_mail('file-offer', NICK, 'nick', json.dumps(offer), 'alpha')
+        self.assertEqual(df.in_record(tid, NICK)['status'], 'accepted', 'own computer: no typing needed')
+        self.assertFalse(df.auto_accept(dict(d.load(d.FRIENDS, {})[RES], own=False, how=''), 10, {}),
+                         'anyone else: asked')
 
     def test_restricted_or_scoped_still_asked(self):
         self.typed('hypernym dropship files sam auto')
@@ -386,7 +398,8 @@ class TypedFilesFlag(Base):
         self.c.file_mail('file-offer', NICK, 'nick', json.dumps(offer), 'alpha')
         self.assertEqual(df.in_record(tid, NICK)['status'], 'pending', 'label without the prefix: asked')
         self.typed('hypernym dropship files nick ask')
-        self.assertFalse({'files', 'files_into', 'files_label'} & set(d.load(d.FRIENDS, {})[NICK]))
+        self.assertFalse({'files_into', 'files_label'} & set(d.load(d.FRIENDS, {})[NICK]))
+        self.assertEqual(d.load(d.FRIENDS, {})[NICK]['files'], 'ask')
 
     def test_into_refuses_dropship_home_and_symlinks(self):
         r = self.typed(f'hypernym dropship files nick auto --into {HOME}/inbox')
@@ -398,11 +411,11 @@ class TypedFilesFlag(Base):
         self.assertIn('nothing changed', r)
         r = self.typed('hypernym dropship files nick auto --into relative/dir')
         self.assertIn('nothing changed', r)
-        self.assertNotIn('files', d.load(d.FRIENDS, {})[NICK])
+        self.assertEqual(d.load(d.FRIENDS, {})[NICK]['files'], 'ask', 'unchanged')
 
     def test_no_cli_or_tool_path(self):
         code, _ = run_cli('files', 'nick', 'auto')
-        self.assertNotIn('files', d.load(d.FRIENDS, {})[NICK])
+        self.assertEqual(d.load(d.FRIENDS, {})[NICK]['files'], 'ask', 'no CLI path to auto')
         self.assertNotIn("'files'", Path(d.__file__).with_name('hypernym_mcp_server.py').read_text().split(
             "'name': 'dropship_file'")[1].split('}}}')[0].split('enum')[1][:60])
 
