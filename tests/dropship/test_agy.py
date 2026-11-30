@@ -76,6 +76,8 @@ class AgyAdapter(unittest.TestCase):
             self.assertEqual(agy_hook.handle(payload('Stop', fullyIdle=True, continuationActive=True)), {},
                              'never twice in a row')
             self.assertIn('BACKGROUND command', d.borg_note(d.session_record(CONV), CONV), 'agy wording')
+            self.assertIn('BypassSandbox', d.listener_note(dict(d.session_record(CONV), borg=False), CONV),
+                          'agy: the sandbox blocks the Dropship folder')
 
     def test_rename_title_becomes_the_session_name(self):
         ann = Path(os.environ['DROPSHIP_AGY_HOME']) / 'annotations'

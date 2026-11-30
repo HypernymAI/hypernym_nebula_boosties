@@ -3110,8 +3110,7 @@ def borg_note(rec: dict, sid: str = '') -> str:
     if sid and listening(sid):
         return head + ('your background Dropship listener is running; when mail arrives it finishes and wakes you with the '
                        'message. Then restart it exactly as its output says. ') + tail
-    how = ('as a BACKGROUND command (do not wait for it)' if 'host_app' in rec and rec['host_app'] == 'agy'
-           else 'with the Bash tool and run_in_background: true')
+    how = listen_how(rec)
     return head + (f'START YOUR BACKGROUND LISTENER NOW (once): run this {how} —\n'
                    + (listen_cmd(sid) if sid else 'dropship.py listen <session id>') +
                    '\nIt finishes when mail arrives and wakes you with the message; after answering, start it again the '
@@ -3119,13 +3118,21 @@ def borg_note(rec: dict, sid: str = '') -> str:
                    f'start Claude Code with: {CHANNEL_CMD}) ') + tail
 
 
+def listen_how(rec: dict) -> str:
+    """How this client starts the listener. Antigravity's sandbox can't read Dropship's folder, so the command has to
+    run outside it (it only reads this computer's own Dropship mail)."""
+    if 'host_app' in rec and rec['host_app'] == 'agy':
+        return ('as a BACKGROUND command with BypassSandbox set to true (the sandbox blocks Dropship\'s own folder; do '
+                'not wait for it)')
+    return 'with the Bash tool and run_in_background: true'
+
+
 def listener_note(rec: dict, sid: str) -> str:
     """For an ADDED session that is not in borg mode: keep the background listener running so mail and replies wake
     it. '' when nothing is needed (Codex is woken by the courier, a channel window gets pushes, or it's running)."""
     if not rec['exposed'] or borg_mode(rec) != 'listen' or listening(sid):
         return ''
-    how = ('as a BACKGROUND command (do not wait for it)' if 'host_app' in rec and rec['host_app'] == 'agy'
-           else 'with the Bash tool and run_in_background: true')
+    how = listen_how(rec)
     return ('<dropship-listener>\nThis session is on Dropship but its background listener is not running, so mail and '
             f'replies would not reach it until your user types. Start it now, {how}, then carry on:\n{listen_cmd(sid)}\n'
             'When it finishes it prints the message: show your user what came in and answer it if it is addressed to '

@@ -29,7 +29,8 @@ In Antigravity, Dropship's tools, this skill and its hooks come from the hyperny
 `hypernym_hypernym`). Mail for your conversation and the results of typed `hypernym dropship …` commands arrive as a
 system message at the start of your user's next prompt. Your user names the conversation with `/rename <name>` and
 then types `hypernym dropship add` (or names and adds it in one go with `hypernym dropship add <name>`). Start the
-background listener as a **background command** when the note says so; it finishes when mail arrives, which wakes the
+background listener as a **background command with `BypassSandbox`** when the note says so (the sandbox can't read
+Dropship's folder); it finishes when mail arrives, which wakes the
 conversation. Your user can allow every Dropship tool once with `/permissions` → `mcp(hypernym_hypernym/*)`.
 
 ## Joining Dropship (every session, first)

@@ -69,7 +69,15 @@ Commits: [ dropship lands in antigravity ] · [ antigravity names stick ] · [ e
 
   This found and fixed a KeyError: the fresh module has to be registered in `sys.modules` before it runs.
 
+## Antigravity wake test (live, 0.7.65 → 0.7.66)
+
+In Chris's visible window `#chris/gemini-transporthub`, the conversation started its own listener after a prompt.
+Agy's server restart had killed the earlier one ("All your subagents and background tasks have been stopped"). Then:
+idle at 18:08:07, a message arrived, the listener task finished at 18:08:16, and the window woke and replied "AGY-WOKE"
+by 18:08:25 with no typing. Found along the way: the first listener run failed inside agy's sandbox ("operation not
+permitted" on the Python binary, because the listener reads Dropship's own folder). From 0.7.66, the agy listener note
+says to run it as a background command with `BypassSandbox`. Commit: [ antigravity listens outside the sandbox ].
+
 ## Still open
 
-- An Antigravity wake test in a window Chris can see, with `mcp(hypernym_hypernym/*)` allowed.
-- Machines other than this Mac pick up 0.7.64 through their own update or hot-update.
+- Machines other than this Mac pick up the release through their own update or hot-update.
