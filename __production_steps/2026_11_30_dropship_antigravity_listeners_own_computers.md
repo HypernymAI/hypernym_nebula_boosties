@@ -2,7 +2,7 @@
 
 Date: 2026-11-30
 Plugin: 0.7.61 → 0.7.64
-Commits: [ dropship lands in antigravity ] · [ antigravity names stick ] · [ every window listens ] · [ own computers just work ]
+Commits: [ dropship lands in antigravity ] · [ antigravity names stick ] · [ every window listens ] · [ own computers just work ] · [ no needless warning ]
 
 ## The issues
 
@@ -30,9 +30,9 @@ Commits: [ dropship lands in antigravity ] · [ antigravity names stick ] · [ e
 - **Antigravity names**: `agy_title()` reads `~/.gemini/antigravity-cli/annotations/<conversation id>.pbtxt`
   (`title:"…"`). `hypernym dropship add <name>` names a session and adds it in one step.
 - **Listeners**: every added window keeps a listener, borg or not (`listener_note`). `hypernym dropship add` starts it,
-  the end-of-turn hook and each prompt re-arm it, and the status bar shows `⚠ not listening` when an added window that
-  needs one has had none for 90 s (`listener_down`). Windows that don't need one are never warned: Codex (woken by
-  `codex queue`) and Claude started with the channel flag (pushed).
+  and the end-of-turn hook and each prompt re-arm it. Codex (woken by `codex queue`) and Claude started with the
+  channel flag (pushed) don't need one. A `⚠ not listening` status-bar warning shipped in 0.7.64 and was removed in
+  0.7.65: only Claude Code shows that bar, and Claude windows were never failing to wake.
 - **Own computers** (home Wi-Fi friends, or friends set with the typed `hypernym dropship trust`):
   - Secrets need no grant (`authorized()`).
   - Files are accepted automatically up to 10 GB (`auto_accept`). Typing `hypernym dropship files <friend> ask` turns
@@ -53,7 +53,7 @@ Commits: [ dropship lands in antigravity ] · [ antigravity names stick ] · [ e
 
 - All unit suites pass. New tests cover:
   - the Antigravity adapter and its title
-  - listener re-arm and the status-bar warning
+  - listener re-arm
   - own-computer secrets and files
   - held secrets that become installable after a grant
 

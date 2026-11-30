@@ -70,20 +70,6 @@ class Passive(unittest.TestCase):
         rec(borg=False, exposed=False)
         self.assertEqual(d.borg_stop({'session_id': 'drone'}), '', 'not added: nothing')
 
-    def test_status_bar_warns_when_the_listener_is_down(self):
-        rec(borg=False, host=4242)
-        with patch.object(d, 'pid_alive', lambda p: p == 4242), patch.object(d, '_run', lambda argv: 'claude'), \
-                patch.object(d, 'LISTENER_GRACE_S', -1):
-            self.assertTrue(d.listener_down('drone'))
-            with patch.object(d, 'listening', lambda sid: True):
-                self.assertFalse(d.listener_down('drone'), 'running: no warning')
-            rec(borg=False, host=4242, exposed=False)
-            self.assertFalse(d.listener_down('drone'), 'not added: no warning')
-        rec(borg=False, host=4242, transcript='/u/.codex/sessions/rollout-x.jsonl')
-        with patch.object(d, 'LISTENER_GRACE_S', -1):
-            self.assertFalse(d.listener_down('drone'), 'codex is woken by the courier: no warning')
-        self.assertFalse(d.listener_down(''), 'no session: no warning')
-
     def test_every_added_session_keeps_a_listener_not_only_borg(self):
         rec(borg=False, host=4242)
         with patch.object(d, 'pid_alive', lambda p: p == 4242), patch.object(d, '_run', lambda argv: 'claude'):

@@ -167,8 +167,7 @@ type first. Codex is woken by the courier and a Claude window started with the c
 window (Claude Code, Antigravity) keeps one background listener. When a `<dropship-listener>` note says it isn't
 running, start it as the note says (Bash with `run_in_background: true` in Claude Code, a background command in
 Antigravity) and carry on. When it finishes it prints the message: show your user what came in, answer what is
-addressed to you, and start it again. The end-of-turn hook reminds you if you forget, and the status bar shows
-`⚠ not listening` while it is down.
+addressed to you, and start it again. The end-of-turn hook reminds you if you forget.
 
 **Borg mode** ("hypernym dropship borg"): this session also answers mail on its own, and it never blocks your user's
 typing. How mail reaches it depends on the client, and the borg note in your context says which applies:

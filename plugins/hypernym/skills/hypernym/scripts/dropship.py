@@ -51,7 +51,7 @@ In a session's prompt (instant, no Claude turn): "hypernym dropship add" / "remo
 "hypernym dropship borg": this session answers on its own, without blocking its user's typing — Codex is woken by the
 courier (codex queue), a Claude window started with the channel flag gets pushes, any other window (Claude, Antigravity)
 keeps a background `listen` task that finishes when mail arrives and wakes it. Since 0.7.63 EVERY added window keeps
-that listener (borg or not); the end-of-turn hook re-arms it and the status bar shows "⚠ not listening" when it's down.
+that listener (borg or not); the end-of-turn hook and each prompt re-arm it.
 Antigravity (agy) runs through agy_hook.py (SessionStart / PreInvocation / Stop).
 "hypernym dropship borg off": back to normal (instant).
 Typed text is never sent by the hook: the person asks Claude ("send transport a message saying …"), Claude uses the
@@ -2969,30 +2969,8 @@ def row(event: str) -> str:
             (_dim(f'×{len(moving)}') if len(moving) > 1 else '') + ' ' + body
     if s['warnings']:
         body += ' ' + _rgb((255, 190, 90), '⚠')
-    if listener_down(sid):
-        body = _rgb((255, 190, 90), '⚠ not listening') + ' ' + body
     return icon + ' ' + clip(body, WIDTH - 4)
 
-
-LISTENER_GRACE_S = 90                     # a listener re-arms after each message; only a longer gap is a warning
-
-
-def listener_down(sid: str) -> bool:
-    """For the status bar: this added window needs a background listener and has had none for a while."""
-    if not sid:
-        return False
-    try:
-        rec = session_record(sid)
-        if not rec['exposed'] or listening(sid):
-            return False
-        try:
-            if time.time() - LISTENERS.stat().st_mtime < LISTENER_GRACE_S:
-                return False                              # just finished delivering; it is being restarted
-        except OSError:
-            pass
-        return borg_mode(rec) == 'listen'
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
 
 
 # ---------------------------------------------------------------------------------------------------- hooks
