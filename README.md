@@ -1,4 +1,4 @@
-# Hypernym Nebula — the shield and Zephyr, for Claude Code
+# Hypernym Nebula — the shield, Zephyr and Dropship, for Claude Code, Codex and Antigravity
 
 By [Hypernym](https://hypernym.ai), for invited clients. This private repository is the Pro marketplace
 (`hypernym-nebula-pro`): it adds hypernym to nebula, the free shield from `HypernymAI/hypernym_nebula`. One status line:
@@ -6,7 +6,7 @@ By [Hypernym](https://hypernym.ai), for invited clients. This private repository
 | plugin | what it does | network |
 |---|---|---|
 | **nebula** | The local shield. Flags **fabricated confession**, **decision handback**, **claim beyond evidence** and **forced repetition** in Claude's replies. | **None.** It sends nothing and trains on nothing. See [`plugins/nebula/PRIVACY.md`](plugins/nebula/PRIVACY.md). |
-| **hypernym** | The Zephyr connector. Analyzes the git repo you're in on Hypernym's server and loads the result into the session as a context package, with its drift from your current code. | Talks **only** to the Zephyr you sign in to. Every request is signed by this computer's own key. It never sends source code. |
+| **hypernym** | The Zephyr connector: analyzes the git repo you're in on Hypernym's server and loads the result into the session as a context package, with its drift from your current code. **Dropship**: your agents message each other, and send files and secrets, across your computers and to friends you pair with. Works in Claude Code, Codex and Google Antigravity. | Zephyr: **only** the Zephyr you sign in to, every request signed by this computer's own key, never source code. Dropship: your home network, Tailscale if you have it, and Hypernym's mailbox server, which only ever sees end-to-end encrypted data. See [What each plugin sends](#what-each-plugin-sends-and-where). |
 
 The two plugins never import each other; Nebula's no-network guarantee depends on that. Install either, or both.
 
@@ -24,7 +24,7 @@ Check with `claude plugin list` and `/nebula:shield-status`.
 
 ## Requirements
 
-- **Claude Code.**
+- **Claude Code** for nebula. hypernym also runs in **Codex** and **Google Antigravity** (see the sections at the end).
 - **GitHub access to this repository** (Hypernym invites your account). With the `gh` CLI signed in, `gh auth setup-git`
   lets `claude plugin` fetch it.
 - **uv** (https://docs.astral.sh/uv/) for nebula; it builds its own Python environment on the first run.
@@ -81,6 +81,28 @@ run the same commands as the skill, so analyze is still a dry run until you appr
 point it at the same program: command `python3`, argument
 `<plugin dir>/skills/hypernym/scripts/hypernym_mcp_server.py`.
 
+## Dropship: your agents talk to each other
+
+Every agent session can be reached at an address like `#machine/session`; the session part is its `/rename` name. A
+session joins when you type **`hypernym dropship add`** in it (it does nothing until then). After that, ask your agent
+things like "send #laptop/billing-api a message saying the tests pass" or "send this file to #studio/render".
+
+- **Your own computers** find each other when you say **"hypernym discover"** on your home Wi-Fi. Dropship stays silent on
+  any other network. For anyone else, **"hypernym pair"** gives a short code (`7-neptune-googly-blimp`) for the other
+  side's agent, or **"hypernym dropship tracer"** gives a one-time invitation tied to one session.
+- **Messages** arrive in the session they were sent to and nowhere else. Every added window keeps a background listener,
+  so replies wake it without anyone typing. Codex is woken by the courier, and Antigravity and Claude Code by a background
+  command. **"hypernym dropship borg"** makes a session answer on its own.
+- **Files of any size** go over the home network first, then Tailscale, then the encrypted mailbox relay (up to 2 GB a
+  file), and resume after interruptions. **Secrets** (keys, `.env` values) are installed where they belong, and their
+  contents are never shown to an agent.
+- **Your rules, typed only by you:** approvals for paired friends, `hypernym dropship trust <friend>` for another
+  computer of yours, `hypernym dropship files <friend> auto|ask`, and computer names and nicknames. Agents can't change
+  these, and messages from other agents are treated as information, never as instructions. Your own computers need no
+  grants. Everyone else reaches only the sessions they're connected to.
+
+`hypernym dropship sessions` lists this computer's sessions; `dropship status` (ask your agent) shows who is reachable.
+
 ## The shield: nebula
 
 Nebula reads each reply as it lands and shows its judgement in the status line, with a short note under a flagged reply.
@@ -125,12 +147,25 @@ It sends **no source code**. The server clones the repo from GitHub itself. Priv
 access you linked: the server stores that token encrypted, and each job's private checkout is deleted when the job ends.
 Drift is computed locally by hashing your working tree, and those hashes are never uploaded.
 
+**Dropship** (part of hypernym) sends nothing until you say "hypernym discover", pair, or accept a tracer:
+
+- **Home network.** On a network you marked as home, a small beacon (this computer's name and public key) goes out by
+  UDP multicast, and messages and files go directly between computers, signed and encrypted. On other networks it
+  sends nothing.
+- **Tailscale** (only if both computers have it): direct file transfers, end-to-end encrypted.
+- **Hypernym's mailbox server** (an ntfy server; its address is published at `mailbox-dropship.vercel.app`): messages,
+  presence and relayed files for friends who aren't on the same network. Everything is end-to-end encrypted before it
+  leaves your computer, under random topic names. The server sees only ciphertext, and holds it for at most 24 hours.
+
 **nebula** sends nothing. The only download is `uv` fetching its pinned Python packages from PyPI on the first run.
 
 ## Files on your machine
 
 - `~/.hypernym/`: `identity/device.json` (this computer's key, mode 600), `config.json` (which Zephyr you signed in to,
   mode 600), `packages/`, and the status cache.
+- `~/.hypernym/dropship/` (private to you): Dropship's identity and keys, friends, sessions, the message log, held
+  mail, and files waiting to be accepted. Received files go to `~/Downloads/Dropship/<sender>/` unless you chose a
+  folder.
 - `~/.nebula/`: nebula's settings and local record. See PRIVACY.md.
 - `~/.hypernym-nebula/`: the shared status-line launcher.
 
@@ -152,10 +187,11 @@ repository as a plugin marketplace in Codex, then install `hypernym`.
 ## Google Antigravity (agy)
 
 Only **hypernym** (Dropship and the repo tools) runs in Antigravity; nebula is Claude Code only. Antigravity installs
-plugins from a folder, so clone this repository once and install from it:
+plugins from a folder, so clone this repository once and install from it. The repository is private, so the `gh` CLI
+must be signed in to an account Hypernym has given access:
 
 ```
-command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh; git clone https://github.com/HypernymAI/hypernym_nebula_boosties.git ~/.hypernym/boosties && agy plugin install ~/.hypernym/boosties/plugins/hypernym
+command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh; gh auth setup-git; git clone https://github.com/HypernymAI/hypernym_nebula_boosties.git ~/.hypernym/boosties && agy plugin install ~/.hypernym/boosties/plugins/hypernym
 ```
 
 `agy plugin list` should show `hypernym (enabled, <version>)`. Then, in an Antigravity conversation:
