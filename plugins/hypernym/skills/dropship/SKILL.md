@@ -28,10 +28,10 @@ home Wi-Fi, or anywhere after a one-time pairing. There are no tokens, URLs or a
 In Antigravity, Dropship's tools, this skill and its hooks come from the hypernym plugin (MCP server
 `hypernym_hypernym`). Mail for your conversation and the results of typed `hypernym dropship …` commands arrive as a
 system message at the start of your user's next prompt. Your user names the conversation with `/rename <name>` and
-then types `hypernym dropship add` (or names and adds it in one go with `hypernym dropship add <name>`). Start the
-background listener as a **background command with `BypassSandbox`** when the note says so (the sandbox can't read
-Dropship's folder); it finishes when mail arrives, which wakes the
-conversation. Your user can allow every Dropship tool once with `/permissions` → `mcp(hypernym_hypernym/*)`.
+then types `hypernym dropship add` (or names and adds it in one go with `hypernym dropship add <name>`). When the note says so, run the
+listener command **once, as a normal command (not in the background) with `BypassSandbox`**. It returns at once: it
+records this window's local Antigravity server, and from then on Dropship wakes the conversation directly when mail
+arrives. Nothing keeps running, so there are no idle reminders. Your user can allow every Dropship tool once with `/permissions` → `mcp(hypernym_hypernym/*)`.
 
 ## Joining Dropship (every session, first)
 

@@ -109,9 +109,27 @@ Conclusion: a hook can only delay that notice, never drop it. An idle Antigravit
 listener costs about 50k input tokens (uncached) plus a short reply every 30 minutes. Antigravity has no documented
 setting for the notice.
 
-## Still open
+## The real fix: wake Antigravity directly, nothing running (0.7.70)
 
-- Idle Antigravity windows with a listener pay about 50k tokens per 30 minutes. The only lever on our side is the
-  listener's lifetime (stop it after a long idle, which makes the window deaf until the user types).
+Worked out with the Antigravity agent (#chris/gemini-transporthub), which quoted its own tool and skill texts. Its
+`conversations` skill uses Connect JSON on `http://$ANTIGRAVITY_LS_ADDRESS/…` with the header
+`x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN`. The agy binary's language server also has
+`exa.language_server_pb.LanguageServerService/SendAgentMessage` (fields `recipient`, `content`, `senderId`,
+`displayTitle`, `sourceMetadata`), which is the delivery behind its `send_message` tool.
+- Those two variables reach commands the agent runs, but NOT hooks (only `ANTIGRAVITY_CONVERSATION_ID`) and NOT the
+  MCP server (checked by logging names only).
+- Dropping files into `messages/undelivered/` does not wake a conversation (tested).
+- SendAgentMessage from an outside process to an idle scratch conversation returned 200, and the conversation woke
+  and answered at once with about 2k input tokens (cached), not 50k.
+
+Design:
+- `dropship.py listen` run inside Antigravity records the window's server address and token (plus its agy process)
+  in the session's private record and returns at once. Its note says to run it ONCE as a normal command.
+- The courier's wake loop, already used for Codex, sends a short notice through SendAgentMessage. The hook then
+  injects the actual mail on that turn.
+- A dead server (agy restarted) is forgotten, so the next prompt asks for the one-time command again.
+- With no running task, Antigravity has nothing to send idle reminders about.
+
+Commit: [ antigravity wakes without idling ].
 
 - Machines other than this Mac pick up the release through their own update or hot-update.

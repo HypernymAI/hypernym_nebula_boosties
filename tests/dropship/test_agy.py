@@ -75,9 +75,12 @@ class AgyAdapter(unittest.TestCase):
             self.assertIn('listen', out['reason'])
             self.assertEqual(agy_hook.handle(payload('Stop', fullyIdle=True, continuationActive=True)), {},
                              'never twice in a row')
-            self.assertIn('BACKGROUND command', d.borg_note(d.session_record(CONV), CONV), 'agy wording')
+            self.assertIn('ONCE as a normal command', d.borg_note(d.session_record(CONV), CONV), 'agy wording')
             self.assertIn('BypassSandbox', d.listener_note(dict(d.session_record(CONV), borg=False), CONV),
                           'agy: the sandbox blocks the Dropship folder')
+            self.assertIn('ONCE as a normal command (not in the background)',
+                          d.listener_note(dict(d.session_record(CONV), borg=False), CONV),
+                          'agy: never a long-running background task')
 
     def test_rename_title_becomes_the_session_name(self):
         ann = Path(os.environ['DROPSHIP_AGY_HOME']) / 'annotations'
@@ -89,6 +92,71 @@ class AgyAdapter(unittest.TestCase):
         self.assertIn('#' + d.identity()['name'] + '/gemini-finalnight7-prime',
                       out['injectSteps'][0]['systemMessage']['systemMessage'])
         self.assertEqual(d.session_record(CONV)['name'], 'gemini-finalnight7-prime')
+
+    def test_listen_under_antigravity_records_the_server_and_returns_at_once(self):
+        agy_hook.handle(payload('PreInvocation', invocationNum=0, lastUserInput='hypernym dropship add agytest'))
+        env = {'ANTIGRAVITY_LS_ADDRESS': '127.0.0.1:1', 'ANTIGRAVITY_CSRF_TOKEN': 'tok',
+               'ANTIGRAVITY_CONVERSATION_ID': CONV}
+        r = d.session_record(CONV)
+        r['host'], r['host_app'] = 4242, 'agy'
+        d.save(d.SESSIONS / f'{CONV}.json', r)
+        t = time.time()
+        with patch.dict(os.environ, env), patch.object(d, 'pid_alive', lambda p: p == 4242):
+            self.assertEqual(d.listen(CONV), 0)
+            self.assertLess(time.time() - t, 2, 'returns at once: nothing keeps running')
+            self.assertEqual(d.session_record(CONV)['agy_ls'], {'addr': '127.0.0.1:1', 'token': 'tok', 'host': 4242})
+            self.assertTrue(d.listening(CONV), 'set up = listening, so no re-arm notes')
+            self.assertEqual(d.listener_note(d.session_record(CONV), CONV), '')
+            self.assertIn('wakes this conversation directly', d.borg_note(dict(d.session_record(CONV), borg=True), CONV))
+        with patch.object(d, 'pid_alive', lambda p: False):
+            self.assertFalse(d.listening(CONV), 'Antigravity restarted: the recorded server is not trusted')
+        with patch.dict(os.environ, dict(env, ANTIGRAVITY_CONVERSATION_ID='someone-else')), \
+                patch.object(d, 'pid_alive', lambda p: False), patch.object(d, 'LISTENERS', d.HOME / 'l2'):
+            rec = d.session_record(CONV)
+            rec.pop('agy_ls')
+            d.save(d.SESSIONS / f'{CONV}.json', rec)
+            import threading
+            th = threading.Thread(target=d.listen, args=(CONV,), daemon=True)
+            th.start()
+            th.join(1.5)
+            self.assertNotIn('agy_ls', d.session_record(CONV), 'another conversation\'s env is never recorded here')
+            r = d.session_record(CONV)
+            r['exposed'] = False
+            d.save(d.SESSIONS / f'{CONV}.json', r)
+            th.join(3)
+
+    def test_courier_wakes_antigravity_through_its_server(self):
+        import http.server
+        import threading
+        got = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append((self.path, {k.lower(): v for k, v in self.headers.items()}, json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{}')
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        agy_hook.handle(payload('PreInvocation', invocationNum=0, lastUserInput='hypernym dropship add agytest'))
+        r = d.session_record(CONV)
+        r['host'], r['host_app'] = 4242, 'agy'
+        r['agy_ls'] = {'addr': f'127.0.0.1:{srv.server_port}', 'token': 'tok', 'host': 4242}
+        d.save(d.SESSIONS / f'{CONV}.json', r)
+        with patch.object(d, 'pid_alive', lambda p: p == 4242):
+            self.assertTrue(d.agy_wake(CONV, '[Dropship] 1 new message(s)'))
+        path, headers, body = got[0]
+        self.assertEqual(path, '/exa.language_server_pb.LanguageServerService/SendAgentMessage')
+        self.assertEqual((headers['x-antigravity-csrf-token'], headers['content-type']), ('tok', 'application/json'))
+        self.assertEqual((body['recipient'], body['senderId']), (CONV, 'dropship'))
+        srv.shutdown()
+        srv.server_close()
+        with patch.object(d, 'pid_alive', lambda p: p == 4242):
+            self.assertFalse(d.agy_wake(CONV, 'x'), 'server gone')
+        self.assertNotIn('agy_ls', d.session_record(CONV), 'a dead server is forgotten; the next prompt sets it up again')
 
     def test_garbage_never_breaks_the_conversation(self):
         self.assertEqual(agy_hook.handle({}), {})
