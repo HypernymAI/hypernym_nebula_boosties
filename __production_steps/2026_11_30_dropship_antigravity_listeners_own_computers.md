@@ -96,8 +96,22 @@ only when the newest transcript step is that notice, this conversation's own lis
 (`unread_count`, which does not mark mail read). User prompts, mail and every other turn go through unchanged.
 Commit: [ antigravity stops paying to idle ].
 
+**It did not work, and the attempt was removed in 0.7.69** ([ antigravity idle skip removed ]). Checked live at three
+notices in Chris's window:
+- 21:47: PreInvocation runs BEFORE the notice reaches the transcript, so the transcript check never matched.
+- 22:17: the notice is already in `.system_generated/messages/<id>.json` at hook time, so detection worked, and
+  `terminationBehavior: "terminate"` did skip the model call. But Antigravity re-delivers the pending notice about
+  once a second (137 hook runs in 2 minutes) until a model call takes it. Restoring the released hook ended the loop.
+- 00:20: marking the notice read in `messages/read.json` before terminating didn't help: Antigravity asked again in
+  the same second (it tracks pending messages in memory). A skip-once cap let it through, with no loop.
+
+Conclusion: a hook can only delay that notice, never drop it. An idle Antigravity window with a running background
+listener costs about 50k input tokens (uncached) plus a short reply every 30 minutes. Antigravity has no documented
+setting for the notice.
+
 ## Still open
 
-- Confirm in Chris's window that the next 30-minute notice is skipped with no model call.
+- Idle Antigravity windows with a listener pay about 50k tokens per 30 minutes. The only lever on our side is the
+  listener's lifetime (stop it after a long idle, which makes the window deaf until the user types).
 
 - Machines other than this Mac pick up the release through their own update or hot-update.

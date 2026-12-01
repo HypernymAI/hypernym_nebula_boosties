@@ -90,39 +90,6 @@ class AgyAdapter(unittest.TestCase):
                       out['injectSteps'][0]['systemMessage']['systemMessage'])
         self.assertEqual(d.session_record(CONV)['name'], 'gemini-finalnight7-prime')
 
-    def _transcript(self, rows):
-        t = Path(os.environ['DROPSHIP_AGY_HOME']) / f'{len(rows)}-{time.time()}.jsonl'
-        t.write_text('\n'.join(json.dumps(r) for r in rows) + '\n')
-        return str(t)
-
-    def test_idle_notice_with_only_our_listener_skips_the_model(self):
-        agy_hook.handle(payload('PreInvocation', invocationNum=0, lastUserInput='hypernym dropship add agytest'))
-        notice = {'source': 'SYSTEM', 'type': 'SYSTEM_MESSAGE', 'content': '<SYSTEM_MESSAGE> [Message] sender=system '
-                  'content=[Notice] The conversation has been idle for 30m with background tasks or subagents still '
-                  'running. You can check their status</SYSTEM_MESSAGE>'}
-        reply = {'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'content': 'still running'}
-        user = {'source': 'USER_EXPLICIT', 'type': 'USER_INPUT', 'content': 'hello'}
-        idle = self._transcript([user, reply, notice])
-        with patch.object(d, 'listening', lambda sid: True):
-            self.assertEqual(agy_hook.handle(payload('PreInvocation', invocationNum=0, transcriptPath=idle)),
-                             {'terminationBehavior': 'terminate'}, 'idle notice + our listener: no model call')
-            answered = self._transcript([user, notice, reply])
-            self.assertNotIn('terminationBehavior',
-                             agy_hook.handle(payload('PreInvocation', invocationNum=1, transcriptPath=answered)))
-            typed = self._transcript([notice, reply, user])
-            self.assertNotIn('terminationBehavior',
-                             agy_hook.handle(payload('PreInvocation', invocationNum=0, transcriptPath=typed,
-                                                     lastUserInput='hello')), 'a real prompt always goes through')
-            d.append_inbox({'dir': 'in', 'via': 'local', 'from': d.identity()['name'], 'from_s': 'other', 'to': 'x',
-                            'to_s': 'agytest', 'owner': CONV, 'ts': time.time(), 'body': 'MAIL'})
-            self.assertNotIn('terminationBehavior',
-                             agy_hook.handle(payload('PreInvocation', invocationNum=0, transcriptPath=idle)),
-                             'mail waiting: let the model handle it')
-        with patch.object(d, 'listening', lambda sid: False):
-            self.assertNotIn('terminationBehavior',
-                             agy_hook.handle(payload('PreInvocation', invocationNum=0, transcriptPath=idle)),
-                             'no listener of ours: the notice may be about something else')
-
     def test_garbage_never_breaks_the_conversation(self):
         self.assertEqual(agy_hook.handle({}), {})
         self.assertEqual(agy_hook.handle(payload('PostToolUse')), {})
