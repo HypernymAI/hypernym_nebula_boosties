@@ -148,3 +148,28 @@ record and settings, and hypernym's identity and packages, are kept.
 Only **hypernym** is listed for Codex; nebula reads Claude Code transcripts and has no Codex adapter yet. Add this
 repository as a plugin marketplace in Codex, then install `hypernym`.
 <!-- release owner: confirm the exact Codex commands during the clean-install check -->
+
+## Google Antigravity (agy)
+
+Only **hypernym** (Dropship and the repo tools) runs in Antigravity; nebula is Claude Code only. Antigravity installs
+plugins from a folder, so clone this repository once and install from it:
+
+```
+command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh; git clone https://github.com/HypernymAI/hypernym_nebula_boosties.git ~/.hypernym/boosties && agy plugin install ~/.hypernym/boosties/plugins/hypernym
+```
+
+`agy plugin list` should show `hypernym (enabled, <version>)`. Then, in an Antigravity conversation:
+
+1. `/rename <name>` (for example `/rename billing-api`), then type `hypernym dropship add`. It answers
+   `this session is now reachable as #<computer>/<name>`. Or name and add in one go: `hypernym dropship add <name>`.
+2. Allow Dropship's tools once, so replies don't stop at a permission prompt: `/permissions`, then allow
+   `mcp(hypernym_hypernym/*)`.
+3. When the conversation says its Dropship listener isn't running, let it start it (a background command run outside
+   the sandbox). From then on mail and replies wake the conversation by themselves.
+
+**Update.** If Claude Code also has the plugin on this computer, `hypernym update` (or Dropship's hot-update) refreshes
+Antigravity's copy too. Otherwise:
+
+```
+git -C ~/.hypernym/boosties pull && agy plugin install ~/.hypernym/boosties/plugins/hypernym
+```
