@@ -32,6 +32,36 @@ def inject(text: str) -> dict:
     return {'injectSteps': [{'systemMessage': {'systemMessage': text}}]} if text else {}
 
 
+IDLE_NOTICE = 'has been idle for 30m with background tasks'
+
+
+def last_step_is_idle_notice(transcript: str) -> bool:
+    """Antigravity wakes an idle conversation every 30 minutes while a background task runs ("The conversation has been
+    idle for 30m with background tasks or subagents still running"). True when that notice is what started this turn."""
+    try:
+        with open(transcript, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 65536))
+            tail = f.read().decode('utf-8', 'replace').splitlines()
+    except (OSError, TypeError, ValueError):
+        return False
+    for line in reversed(tail):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        src = e['source'] if 'source' in e else ''
+        if src == 'MODEL':
+            return False                                 # the model already acted since the last notice
+        if src.startswith('SYSTEM') and 'type' in e and e['type'] == 'SYSTEM_MESSAGE':
+            return IDLE_NOTICE in str(e['content'] if 'content' in e else '')
+        if src.startswith('USER'):
+            return False
+    return False
+
+
 def handle(ev: dict) -> dict:
     name = ev['hookEventName'] if 'hookEventName' in ev else ''
     if 'conversationId' not in ev or not dropship.config()['enabled']:
@@ -42,6 +72,11 @@ def handle(ev: dict) -> dict:
         dropship.start_daemon()
         return {}
     if name == 'PreInvocation':
+        sid = str(ev['conversationId'])
+        if dropship.listening(sid) and not dropship.unread_count(sid) and \
+                last_step_is_idle_notice(str(ev['transcriptPath']) if 'transcriptPath' in ev else ''):
+            # Dropship's own listener is the background task: nothing to check, so skip the model call (no tokens)
+            return {'terminationBehavior': 'terminate'}
         if 'invocationNum' not in ev or ev['invocationNum'] != 0:
             return {}                                    # only once per user prompt
         out = dropship.hook_prompt(json.dumps(claude_event(ev, str(ev['lastUserInput'] or '')

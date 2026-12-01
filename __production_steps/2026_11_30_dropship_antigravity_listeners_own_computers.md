@@ -86,6 +86,18 @@ code files, and Antigravity's copy has no version folder, so its manifest never 
 manifests, `hooks.json` and `mcp_config.json` into the Antigravity copy only; versioned caches keep their own
 (`test_hot_update_agy.py`). Commit: [ antigravity knows its version ].
 
+## Antigravity idle notices burned tokens (0.7.68)
+
+While any background task runs, Antigravity wakes the conversation every 30 minutes with a system notice ("idle for 30m
+with background tasks or subagents still running"). Dropship's listener is such a task, so the idle window spent two
+model turns per notice listing tasks and saying "still running": about 46k uncached input tokens each time, roughly
+100k tokens an hour per idle window. `agy_hook.py` now returns `terminationBehavior: "terminate"` from PreInvocation
+only when the newest transcript step is that notice, this conversation's own listener is alive, and no mail is waiting
+(`unread_count`, which does not mark mail read). User prompts, mail and every other turn go through unchanged.
+Commit: [ antigravity stops paying to idle ].
+
 ## Still open
+
+- Confirm in Chris's window that the next 30-minute notice is skipped with no model call.
 
 - Machines other than this Mac pick up the release through their own update or hot-update.

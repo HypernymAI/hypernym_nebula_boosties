@@ -2664,6 +2664,16 @@ def unread_for(session_id: str) -> list:
             and allowed_for(m, sid)]
 
 
+def unread_count(session_id: str) -> int:
+    """How many messages wait for this session, WITHOUT marking them read."""
+    r = session_record(session_id)
+    if r['n'] is None:
+        return 0
+    sid = _sid(session_id)
+    return sum(1 for m in inbox() if m['n'] > r['n'] and m['dir'] == 'in' and 'owner' in m and m['owner'] == sid
+               and allowed_for(m, sid))
+
+
 def addr(machine: str, session: str) -> str:
     return f'#{machine}/{session}' if session else f'#{machine}'
 
