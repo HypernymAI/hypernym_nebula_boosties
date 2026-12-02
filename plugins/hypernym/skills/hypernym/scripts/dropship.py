@@ -3132,7 +3132,7 @@ def listen(sid: str, hook: bool = False) -> int:
         print('Dropship: a listener is already running for this session; nothing to do.')
         return 0
     pf.write_text(str(os.getpid()))
-    parent = os.getppid()
+    parent = host_pid(os.getppid()) if hook else 0       # the Claude Code process (the hook runs under a shell)
     try:
         rec = session_record(sid)
         if rec['n'] is None:
@@ -3140,7 +3140,7 @@ def listen(sid: str, hook: bool = False) -> int:
         while True:
             if pf.read_text().strip() != str(os.getpid()):
                 return 0                                 # replaced
-            if hook and os.getppid() != parent:
+            if hook and (not parent or not pid_alive(parent)):
                 return 0                                 # its Claude Code window closed: never outlive it
             if not session_record(sid)['exposed'] or not config()['enabled']:
                 print('Dropship: this session is no longer on Dropship; listener stopped. Do not restart it.')

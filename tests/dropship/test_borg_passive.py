@@ -123,7 +123,9 @@ class HookListener(unittest.TestCase):
 
     def test_mail_wakes_the_window_through_the_hook(self):
         rec(borg=False, host=4242)
-        with patch.object(d, 'pid_alive', lambda p: p == 4242 or p == os.getpid()), patch.object(d, '_run', lambda argv: 'claude'):
+        alive = {4242, os.getpid()}
+        with patch.object(d, 'pid_alive', lambda p: p in alive), patch.object(d, '_run', lambda argv: 'claude'), \
+                patch.object(d, 'host_pid', lambda p: 4242):
             self.assertEqual(d.listener_note(d.session_record('drone'), 'drone'), '', 'no Bash listener note')
             self.assertEqual(d.borg_stop({'session_id': 'drone'}), '', 'no end-of-turn block either')
             self.assertIn('listens for this window by itself', d.borg_note(dict(d.session_record('drone'), borg=True), 'drone'))
@@ -137,6 +139,13 @@ class HookListener(unittest.TestCase):
             self.assertEqual(res['code'], 2, 'exit 2 = Claude Code wakes the session')
             self.assertIn('HOOK-MAIL', err.getvalue())
             self.assertIn('nothing to restart', err.getvalue())
+            th, err, res = self._run_hook({'session_id': 'drone'})
+            time.sleep(1.2)
+            self.assertTrue(th.is_alive())
+            alive.discard(4242)                          # its Claude Code window closes
+            th.join(5)
+            self.assertFalse(th.is_alive(), 'the hook listener never outlives its window')
+            self.assertEqual(res['code'], 0)
 
     def test_nothing_to_do_exits_at_once(self):
         rec(borg=False, exposed=False)

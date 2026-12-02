@@ -157,3 +157,7 @@ itself: without the listen hook there were 0 failures, and with the command but 
 The listen hook now lives in `hooks/claude_wake.json`, referenced only from `.claude-plugin/plugin.json` (`"hooks"`).
 Codex doesn't load it, and has 0 failures with this layout. The version gate checks that file.
 
+**Orphan fix (0.7.74)** ([ hook listener dies with its window ]): the live test killed a window and its hook listener
+kept running. It had watched its direct parent, which is the `sh -c` wrapper and survives Claude Code. It now watches
+the Claude Code process itself (`host_pid`), so a later `--resume` is never blocked by a stale listener.
+
