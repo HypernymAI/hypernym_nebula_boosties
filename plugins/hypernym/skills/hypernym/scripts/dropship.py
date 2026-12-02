@@ -3048,7 +3048,66 @@ def listen_note(sid: str, rec: dict) -> str:
             'then start the listener again the same way. Keep one listener running; don\'t start a second.')
 
 
-def listen(sid: str) -> int:
+REWAKE_MIN = (2, 1, 334)          # Claude Code that runs asyncRewake hooks in the background (verified live)
+
+
+def claude_rewake_ok() -> bool:
+    """Does this computer's Claude Code run `asyncRewake` hooks in the background? (Older versions would run the
+    listen hook in the foreground and hang the window, so they keep the Bash listener instead.)"""
+    if 'DROPSHIP_REWAKE' in os.environ:
+        return os.environ['DROPSHIP_REWAKE'] == '1'
+    try:                                  # this window's own plugin copy must register the hook (a hot-updated older
+        hooks = (_HERE.parents[2] / 'hooks' / 'hooks.json').read_text()    # copy gets new scripts, not new hooks)
+    except OSError:
+        return False
+    if 'listen-hook' not in hooks:
+        return False
+    exe = shutil.which('claude') or str(Path.home() / '.local' / 'bin' / 'claude')
+    try:
+        name = Path(exe).resolve().name
+        v = tuple(int(x) for x in re.findall(r'\d+', name)[:3])
+    except (OSError, ValueError):
+        return False
+    return len(v) == 3 and v >= REWAKE_MIN
+
+
+def hook_listens(rec: dict) -> bool:
+    """A Claude Code window whose plugin hooks keep its listener running (startup, resume and every turn end)."""
+    return claude_rewake_ok() and not is_codex(rec) and not ('host_app' in rec and rec['host_app'] in ('codex', 'agy'))
+
+
+def listen_hook(raw: str) -> int:
+    """Claude Code SessionStart / Stop hook with asyncRewake: wait in the background for this session's mail, then
+    exit 2 so Claude Code wakes the session with it (no Bash task, and it starts by itself after `claude --resume`).
+    Exits 0 at once when there is nothing to do: not added, Codex, a channel window, or a listener already running."""
+    try:
+        ev = json.loads(raw or '{}')
+        sid = str(ev['session_id'])
+    except (ValueError, KeyError, TypeError):
+        return 0
+    if not config()['enabled']:
+        return 0
+    rec = session_record(sid)
+    if not rec['exposed'] or not hook_listens(rec) or ('transcript_path' in ev and '/.codex/' in str(ev['transcript_path'])):
+        return 0
+    if borg_mode(rec) != 'listen' or listening(sid):
+        return 0
+    import io
+    buf = io.StringIO()
+    real = sys.stdout
+    sys.stdout = buf
+    try:
+        listen(sid, hook=True)
+    finally:
+        sys.stdout = real
+    out = buf.getvalue()
+    if '<dropship-messages>' in out:
+        sys.stderr.write(out)
+        return 2                                          # Claude Code wakes the session with this
+    return 0
+
+
+def listen(sid: str, hook: bool = False) -> int:
     """Block until a message routed to this session arrives; print it; exit. One listener per session."""
     _private_dir()
     LISTENERS.mkdir(exist_ok=True)
@@ -3073,6 +3132,7 @@ def listen(sid: str) -> int:
         print('Dropship: a listener is already running for this session; nothing to do.')
         return 0
     pf.write_text(str(os.getpid()))
+    parent = os.getppid()
     try:
         rec = session_record(sid)
         if rec['n'] is None:
@@ -3080,6 +3140,8 @@ def listen(sid: str) -> int:
         while True:
             if pf.read_text().strip() != str(os.getpid()):
                 return 0                                 # replaced
+            if hook and os.getppid() != parent:
+                return 0                                 # its Claude Code window closed: never outlive it
             if not session_record(sid)['exposed'] or not config()['enabled']:
                 print('Dropship: this session is no longer on Dropship; listener stopped. Do not restart it.')
                 return 0
@@ -3087,8 +3149,12 @@ def listen(sid: str) -> int:
             if new:
                 rec = session_record(sid)
                 print(as_context(new, addr(identity()['name'], rec['name']), rec['name']))
-                print('\nAfter answering (dropship_send), start the listener again (Bash, run_in_background: true), then '
-                      'end your turn:\n' + listen_cmd(sid))
+                if hook:
+                    print('\nAnswer it (dropship_send) and end your turn. Listening starts again by itself; there is '
+                          'nothing to restart.')
+                else:
+                    print('\nAfter answering (dropship_send), start the listener again (Bash, run_in_background: true), '
+                          'then end your turn:\n' + listen_cmd(sid))
                 return 0
             time.sleep(0.7)
     finally:
@@ -3179,6 +3245,9 @@ def borg_note(rec: dict, sid: str = '') -> str:
         return head + 'mail is pushed into this window as a new turn (channel). ' + tail
     if sid and agy_push(rec):
         return head + 'mail wakes this conversation directly (nothing to run or restart). ' + tail
+    if hook_listens(rec):
+        return head + ('Dropship listens for this window by itself and wakes you when mail arrives (nothing to run or '
+                       'restart). ') + tail
     if sid and listening(sid):
         return head + ('your background Dropship listener is running; when mail arrives it finishes and wakes you with the '
                        'message. Then restart it exactly as its output says. ') + tail
@@ -3202,7 +3271,7 @@ def listen_how(rec: dict) -> str:
 def listener_note(rec: dict, sid: str) -> str:
     """For an ADDED session that is not in borg mode: keep the background listener running so mail and replies wake
     it. '' when nothing is needed (Codex is woken by the courier, a channel window gets pushes, or it's running)."""
-    if not rec['exposed'] or borg_mode(rec) != 'listen' or listening(sid):
+    if not rec['exposed'] or borg_mode(rec) != 'listen' or listening(sid) or hook_listens(rec):
         return ''
     how = listen_how(rec)
     return ('<dropship-listener>\nThis session is on Dropship but its background listener is not running, so mail and '
@@ -3221,8 +3290,8 @@ def borg_stop(event: dict) -> str:
     if 'stop_hook_active' in event and event['stop_hook_active']:
         return ''
     rec = session_record(sid)
-    if not rec['exposed'] or borg_mode(rec) != 'listen' or listening(sid):
-        return ''
+    if not rec['exposed'] or borg_mode(rec) != 'listen' or listening(sid) or hook_listens(rec):
+        return ''                                       # (hook_listens: the plugin's own hooks restart it)
     return json.dumps({'decision': 'block', 'reason': (
         'Dropship: your background listener is not running, so mail would not wake you. Start it now with the Bash '
         f'tool and run_in_background: true (Antigravity: as a background command) — {listen_cmd(sid)} — then end '
@@ -3915,6 +3984,8 @@ def main() -> int:
     if a == ['row']:
         print(row(sys.stdin.read()))
         return 0
+    if a == ['listen-hook']:
+        return listen_hook(sys.stdin.read())
     if a == ['hook-stop']:
         try:
             out = borg_stop(json.loads(sys.stdin.read()))

@@ -164,8 +164,10 @@ The person can also type these straight into the prompt. They answer instantly w
 "awake <name>" (bring that session's Terminal or iTerm2 tab to the front).
 
 **Every added window listens.** Once a session is added, replies and new mail wake it by themselves; nobody has to
-type first. Codex is woken by the courier and a Claude window started with the channel flag gets pushes; any other
-window (Claude Code, Antigravity) keeps one background listener. When a `<dropship-listener>` note says it isn't
+type first. Codex is woken by the courier, a Claude window started with the channel flag gets pushes, and Antigravity
+is woken through its local server. In Claude Code 2.1.334 and later, the plugin's own hooks keep the listener running
+(they also start it right after `claude --resume`), so there is nothing for you to run. Older Claude Code windows keep
+one background listener. When a `<dropship-listener>` note says it isn't
 running, start it as the note says (Bash with `run_in_background: true` in Claude Code, a background command in
 Antigravity) and carry on. When it finishes it prints the message: show your user what came in, answer what is
 addressed to you, and start it again. The end-of-turn hook reminds you if you forget.

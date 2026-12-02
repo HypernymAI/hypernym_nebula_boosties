@@ -133,3 +133,21 @@ Design:
 Commit: [ antigravity wakes without idling ].
 
 - Machines other than this Mac pick up the release through their own update or hot-update.
+
+## Claude Code windows listen through the plugin's own hooks (0.7.72)
+
+After a reboot, windows reopened with `claude --resume` were deaf: the Bash background listener had died with the
+old process, and nothing restarted it until someone typed. Claude Code hooks support `asyncRewake: true`: the hook
+runs in the background and wakes Claude when it exits with code 2, showing its stderr. Verified live on Claude Code
+2.1.334: an idle throwaway session woke 29 s after start (a 25 s hook) and answered.
+- `hooks/hooks.json` runs `dropship.py listen-hook` with `asyncRewake` on SessionStart (including resume) and on Stop.
+  It waits for this session's mail and exits 2 with the messages, so Claude Code wakes the window. It exits 0 at once
+  for sessions that aren't added, Codex, channel windows, or when a listener is already running. It stops when its
+  Claude Code process goes away.
+- Gate (`claude_rewake_ok`): Claude Code at least 2.1.334 AND this window's own plugin copy registers `listen-hook`.
+  Hot-update gives older copies new scripts but not new hooks, so windows opened before this release keep the Bash
+  listener notes. Otherwise they would go deaf.
+- With the hook in charge, there are no Bash listener notes and no end-of-turn block.
+
+Commit: [ claude windows listen by themselves ].
+

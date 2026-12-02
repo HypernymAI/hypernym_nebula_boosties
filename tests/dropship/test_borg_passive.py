@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 os.environ['DROPSHIP_HOME'] = tempfile.mkdtemp(prefix='dropship-borg-')
+os.environ['DROPSHIP_REWAKE'] = '0'      # these tests cover the Bash listener (Claude Code before asyncRewake)
 for k in ('DROPSHIP_SESSION', 'DROPSHIP_AS', 'DROPSHIP_MCP_PID', 'CODEX_THREAD_ID'):
     os.environ.pop(k, None)
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'plugins' / 'hypernym' / 'skills' / 'hypernym' / 'scripts'))
@@ -91,6 +92,70 @@ class Passive(unittest.TestCase):
             d.main()
         self.assertLess(time.time() - t0, 3)
         self.assertIn('no longer waits', buf.getvalue())
+
+
+class HookListener(unittest.TestCase):
+    """Claude Code with asyncRewake: the plugin's own SessionStart/Stop hook waits for mail and wakes the window."""
+    def setUp(self):
+        d._private_dir()
+        os.environ['DROPSHIP_REWAKE'] = '1'
+        self.stack = [patch.object(d, 'start_daemon', lambda: None)]
+        for x in self.stack:
+            x.start()
+
+    def tearDown(self):
+        os.environ['DROPSHIP_REWAKE'] = '0'
+        for x in self.stack:
+            x.stop()
+        (d.LISTENERS / 'drone.pid').unlink(missing_ok=True)
+        d.INBOX.unlink(missing_ok=True)           # never leak this test's mail into the others
+
+    def _run_hook(self, ev):
+        import io
+        import threading
+        err, res = io.StringIO(), {}
+        def go():
+            with patch.object(sys, 'stderr', err):
+                res['code'] = d.listen_hook(json.dumps(ev))
+        th = threading.Thread(target=go, daemon=True)
+        th.start()
+        return th, err, res
+
+    def test_mail_wakes_the_window_through_the_hook(self):
+        rec(borg=False, host=4242)
+        with patch.object(d, 'pid_alive', lambda p: p == 4242 or p == os.getpid()), patch.object(d, '_run', lambda argv: 'claude'):
+            self.assertEqual(d.listener_note(d.session_record('drone'), 'drone'), '', 'no Bash listener note')
+            self.assertEqual(d.borg_stop({'session_id': 'drone'}), '', 'no end-of-turn block either')
+            self.assertIn('listens for this window by itself', d.borg_note(dict(d.session_record('drone'), borg=True), 'drone'))
+            th, err, res = self._run_hook({'session_id': 'drone', 'transcript_path': '/u/.claude/projects/x/drone.jsonl'})
+            time.sleep(1.2)
+            self.assertTrue(th.is_alive(), 'waits in the background')
+            self.assertEqual(d.listen_hook(json.dumps({'session_id': 'drone'})), 0, 'a second hook: one listener only')
+            d.append_inbox({'dir': 'in', 'via': 'local', 'from': d.identity()['name'], 'from_s': 'other', 'to': 'x',
+                            'to_s': 'drone', 'owner': 'drone', 'ts': time.time(), 'body': 'HOOK-MAIL'})
+            th.join(5)
+            self.assertEqual(res['code'], 2, 'exit 2 = Claude Code wakes the session')
+            self.assertIn('HOOK-MAIL', err.getvalue())
+            self.assertIn('nothing to restart', err.getvalue())
+
+    def test_nothing_to_do_exits_at_once(self):
+        rec(borg=False, exposed=False)
+        self.assertEqual(d.listen_hook(json.dumps({'session_id': 'drone'})), 0, 'not added')
+        rec(borg=False)
+        self.assertEqual(d.listen_hook(json.dumps({'session_id': 'drone',
+                                                   'transcript_path': '/u/.codex/sessions/rollout-1.jsonl'})), 0, 'Codex')
+        self.assertEqual(d.listen_hook('garbage'), 0)
+        os.environ['DROPSHIP_REWAKE'] = '0'
+        self.assertEqual(d.listen_hook(json.dumps({'session_id': 'drone'})), 0, 'older Claude Code: Bash listener instead')
+
+    def test_version_gate(self):
+        os.environ.pop('DROPSHIP_REWAKE')
+        with patch.object(d.shutil, 'which', lambda n: '/x/versions/2.1.333'):
+            self.assertFalse(d.claude_rewake_ok())
+        with patch.object(d.shutil, 'which', lambda n: '/x/versions/2.1.334'):
+            self.assertTrue(d.claude_rewake_ok())
+        with patch.object(d.shutil, 'which', lambda n: '/x/versions/2.2.0'):
+            self.assertTrue(d.claude_rewake_ok())
 
 
 if __name__ == '__main__':
