@@ -13,6 +13,7 @@ Test machines use their own discovery port (DROPSHIP_UDP), so they never befrien
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -26,6 +27,8 @@ DROPSHIP = SCRIPTS / 'dropship.py'
 RUN_ROOT = Path(__file__).resolve().parent / '.run'
 RUN = RUN_ROOT / time.strftime('%Y%m%d-%H%M%S')
 VENV = RUN_ROOT / 'venv'
+for _old in sorted(p for p in RUN_ROOT.glob('2*') if p.is_dir())[:-2]:   # keep the last runs, not all of them
+    shutil.rmtree(_old, ignore_errors=True)
 UDP = '47977'                                  # never the real 47777
 ANSI = re.compile(r'\x1b\[[0-9;]*m')
 

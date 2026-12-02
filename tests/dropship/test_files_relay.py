@@ -5,6 +5,8 @@
 """
 import hashlib
 import json
+import atexit
+import shutil
 import os
 import secrets
 import sys
@@ -18,6 +20,21 @@ from pathlib import Path
 
 RUN = Path(__file__).resolve().parent / '.run'
 RUN.mkdir(exist_ok=True)
+_BEFORE = set(RUN.iterdir())
+
+
+def _clean_run_dirs():                         # this run's temp homes only (transfer threads may still be writing)
+    import time as _t
+    for _ in range(3):
+        left = [p for p in set(RUN.iterdir()) - _BEFORE if p.name != 'venv' and not p.name[:1].isdigit()]
+        if not left:
+            return
+        for p in left:
+            shutil.rmtree(p, ignore_errors=True)
+        _t.sleep(0.5)
+
+
+atexit.register(_clean_run_dirs)
 os.environ['DROPSHIP_HOME'] = tempfile.mkdtemp(prefix='relay-home-', dir=RUN)
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'plugins' / 'hypernym' / 'skills' / 'hypernym' / 'scripts'))
 import dropship_files_relay as rl  # noqa: E402

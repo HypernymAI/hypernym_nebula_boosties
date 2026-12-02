@@ -7,6 +7,8 @@ import base64
 import hashlib
 import importlib
 import json
+import atexit
+import shutil
 import os
 import random
 import stat
@@ -20,6 +22,21 @@ from unittest import mock
 
 RUN = Path(__file__).resolve().parent / '.run'
 RUN.mkdir(exist_ok=True)
+_BEFORE = set(RUN.iterdir())
+
+
+def _clean_run_dirs():                         # this run's temp homes only (transfer threads may still be writing)
+    import time as _t
+    for _ in range(3):
+        left = [p for p in set(RUN.iterdir()) - _BEFORE if p.name != 'venv' and not p.name[:1].isdigit()]
+        if not left:
+            return
+        for p in left:
+            shutil.rmtree(p, ignore_errors=True)
+        _t.sleep(0.5)
+
+
+atexit.register(_clean_run_dirs)
 HOME = tempfile.mkdtemp(prefix='files-home-', dir=RUN)
 os.environ['DROPSHIP_HOME'] = HOME
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'plugins' / 'hypernym' / 'skills' / 'hypernym' / 'scripts'))
