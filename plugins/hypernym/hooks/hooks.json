@@ -1,5 +1,5 @@
 {
-  "description": "hypernym: keep the status line launcher current; tell each new, resumed, cleared or compacted session about this repo's analysis; remember which package a session loaded (local only, never the network); in Codex, show the Zephyr status row in the conversation. Dropship: start the local courier on session start (it only talks on home networks); \"#name text\" prompts go to that agent; new Dropship messages are shown to Claude as data. Each added Claude Code window listens for its Dropship mail in a background hook that wakes it (also right after claude --resume).",
+  "description": "hypernym: keep the status line launcher current; tell each new, resumed, cleared or compacted session about this repo's analysis; remember which package a session loaded (local only, never the network); in Codex, show the Zephyr status row in the conversation. Dropship: start the local courier on session start (it only talks on home networks); \"#name text\" prompts go to that agent; new Dropship messages are shown to Claude as data.",
   "hooks": {
     "SessionStart": [
       {
@@ -41,15 +41,6 @@
             "statusMessage": "Dropship: start courier",
             "timeout": 10,
             "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/dropship.py\" ensure"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "asyncRewake": true,
-            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/dropship.py\" listen-hook"
           }
         ]
       }
@@ -97,15 +88,6 @@
             "statusMessage": "Hypernym: Zephyr status",
             "timeout": 10,
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/codex_status.py\""
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "asyncRewake": true,
-            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/dropship.py\" listen-hook"
           }
         ]
       }

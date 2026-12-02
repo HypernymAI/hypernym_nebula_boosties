@@ -3057,7 +3057,7 @@ def claude_rewake_ok() -> bool:
     if 'DROPSHIP_REWAKE' in os.environ:
         return os.environ['DROPSHIP_REWAKE'] == '1'
     try:                                  # this window's own plugin copy must register the hook (a hot-updated older
-        hooks = (_HERE.parents[2] / 'hooks' / 'hooks.json').read_text()    # copy gets new scripts, not new hooks)
+        hooks = (_HERE.parents[2] / 'hooks' / 'claude_wake.json').read_text()  # copy gets new scripts, not hooks)
     except OSError:
         return False
     if 'listen-hook' not in hooks:

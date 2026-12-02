@@ -151,3 +151,9 @@ runs in the background and wakes Claude when it exits with code 2, showing its s
 
 Commit: [ claude windows listen by themselves ].
 
+**Codex broke on 0.7.72, fixed in 0.7.73** ([ codex hooks unbroken ]). Codex reads the same `hooks/hooks.json`, and
+its SessionStart hooks failed (4 failures in `codex exec`). An A/B test showed the cause is the `asyncRewake` field
+itself: without the listen hook there were 0 failures, and with the command but without the field there were also 0.
+The listen hook now lives in `hooks/claude_wake.json`, referenced only from `.claude-plugin/plugin.json` (`"hooks"`).
+Codex doesn't load it, and has 0 failures with this layout. The version gate checks that file.
+

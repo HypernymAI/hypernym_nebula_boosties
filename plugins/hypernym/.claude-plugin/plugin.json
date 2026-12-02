@@ -1,8 +1,11 @@
 {
   "name": "hypernym",
-  "version": "0.7.72",
+  "version": "0.7.73",
   "description": "Hypernym tools for Claude Code: repo analyze for the current repo: floats, jobs, packages with drift.",
-  "author": { "name": "Hypernym" },
+  "author": {
+    "name": "Hypernym"
+  },
   "homepage": "https://hypernym.ai",
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "hooks": "./hooks/claude_wake.json"
 }
