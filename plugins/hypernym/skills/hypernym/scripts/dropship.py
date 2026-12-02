@@ -3743,6 +3743,9 @@ def pair(code: str) -> str:
     return 'Dropship: still pairing (the other side may not have started yet); it keeps trying for 10 minutes.'
 
 
+HELD_MENTION_S = 7 * 86400
+
+
 def status_text() -> str:
     cfg, s = config(), state()
     d = directory()
@@ -3778,9 +3781,9 @@ def status_text() -> str:
                   if 'files' in friends_now[p_] and friends_now[p_]['files'] == 'auto']
     lines.append('Files arrive without asking from: ' + (', '.join(auto_files) if auto_files else 'nobody (always asked)')
                  + '. Your user changes this by typing: hypernym dropship files <friend> auto|ask')
-    held = len(held_mail())
-    if held:
-        lines.append(f'Held mail: {held} message(s) kept because they could not be delivered. Your user can type '
+    held = len([m for m in held_mail() if 'ts' in m and time.time() - m['ts'] < HELD_MENTION_S])
+    if held:                                            # older held mail stays stored and viewable, just not raised
+        lines.append(f'Held mail: {held} message(s) from the last week could not be delivered. Your user can type '
                      '"hypernym dropship held" to see them.')
     lines += [f'Warning: {w}' for w in s['warnings']]
     return '\n'.join(lines)
