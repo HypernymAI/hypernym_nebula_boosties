@@ -1505,6 +1505,10 @@ class Courier:
                     dropship_secret.sweep()
                 except ImportError:
                     pass
+                try:
+                    restore_in_use_copies()
+                except (OSError, ValueError) as e:
+                    log(f'restore check failed: {e}')
                 for folder in (TRACERS, PAIRINGS):            # tracers a day past expiry, and their pairing jobs
                     for f in folder.glob('*.json') if folder.exists() else []:
                         e = load(f, {})
@@ -3640,6 +3644,30 @@ def cache_version(d: Path) -> tuple:
 
 
 AGY_MANIFEST_FILES = ('.antigravity-plugin/plugin.json', '.claude-plugin/plugin.json', 'hooks.json', 'mcp_config.json')
+
+
+def restore_in_use_copies() -> list:
+    """Claude Code and Codex delete old plugin versions while windows started on them are still open, which breaks those
+    windows' hooks and tools. Any version folder a running process still uses is put back from the newest copy."""
+    if IS_WIN:
+        return []
+    caches = plugin_caches()
+    if not caches:
+        return []
+    newest = max(caches, key=cache_version)
+    out = []
+    for path in sorted(set(re.findall(r'(/[^\s"\x27]*/plugins/cache/[^/\s"\x27]+/hypernym/\d+\.\d+\.\d+)',
+                                      _run(['ps', '-axo', 'args='])))):
+        d = Path(path)
+        if not d.exists() and d.parent.exists() and str(d).startswith(str(Path.home())):
+            try:
+                shutil.copytree(newest, d)
+                out.append(d.name)
+            except OSError as e:
+                log(f'could not restore plugin copy {d}: {e}')
+    if out:
+        log(f"restored plugin copies still used by open windows: {', '.join(out)}")
+    return out
 
 
 def hot_update(managers: bool = True) -> str:

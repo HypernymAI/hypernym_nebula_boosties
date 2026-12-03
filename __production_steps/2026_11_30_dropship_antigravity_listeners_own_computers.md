@@ -161,3 +161,13 @@ Codex doesn't load it, and has 0 failures with this layout. The version gate che
 kept running. It had watched its direct parent, which is the `sh -c` wrapper and survives Claude Code. It now watches
 the Claude Code process itself (`host_pid`), so a later `--resume` is never blocked by a stale listener.
 
+## Deleted plugin folders under open windows (0.7.75)
+
+On 2026-12-03 Claude Code removed old hypernym versions (everything before 0.7.71) while windows started on them were
+still open: this window's 0.7.59 listener failed with "can't open file". Running processes still used 0.7.47, 0.7.48,
+0.7.50, 0.7.54, 0.7.55 and 0.7.59, and those folders were restored from the newest copy by hand. The courier now
+does this itself once a minute (`restore_in_use_copies`): any `.../plugins/cache/<marketplace>/hypernym/<version>`
+that a running process references but that no longer exists is copied back from the newest copy. Versions nobody uses
+stay deleted. Hot-update already did this, but only for deletions during its own run.
+Commit: [ open windows keep their plugin ].
+
