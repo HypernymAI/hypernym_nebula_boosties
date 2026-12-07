@@ -108,6 +108,26 @@ class AccessTests(unittest.TestCase):
             with patch.dict(os.environ, {'DROPSHIP_CALL_THREAD': 'alpha-sid'}), self.assertRaises(SystemExit):
                 d.calling_session()
 
+    def test_resumed_codex_uses_exact_hook_rollout(self):
+        ids = ['019dfff6-507f-7d11-8b5a-afbb813612ce', '019dfff6-507f-7d11-8b5a-afbb813612cf']
+        for sid in ids:
+            session(sid, sid[-2:], 400, app='codex')
+            rec = d.session_record(sid)
+            rec['transcript'] = '/sessions/rollout-2026-12-07-' + sid + '.jsonl'
+            d.save(d.SESSIONS / (sid + '.json'), rec)
+        for sid in ids:
+            with self.as_window(500, app='codex'), patch.dict(os.environ, {
+                'DROPSHIP_MCP_PID': '4242', 'DROPSHIP_CALL_THREAD': sid
+            }):
+                self.assertEqual(d.calling_session(), sid)
+                with patch.dict(os.environ, {'DROPSHIP_AS': ids[1-ids.index(sid)][-2:]}), self.assertRaises(SystemExit):
+                    d.calling_session()
+                rec = d.session_record(sid)
+                rec['transcript'] = '/sessions/rollout-date-' + ids[1-ids.index(sid)] + '.jsonl'
+                d.save(d.SESSIONS / (sid + '.json'), rec)
+                with self.assertRaises(SystemExit):
+                    d.calling_session()
+
     def test_local_send_never_reaches_a_session_that_is_not_added(self):
         session('gamma-sid', 'gamma', 300, exposed=False)
         out = d.send(f"{d.identity()['name']}/gamma", 'hello', 'alpha-sid')

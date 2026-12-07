@@ -3763,7 +3763,17 @@ def calling_session() -> str:
             sys.exit('Dropship: several Codex threads share this app and the client omitted threadId for this call. '
                      'Use a client that supplies MCP thread metadata or a dedicated Codex process.')
         sid = thread_id or active_session(host, started)
-        if not sid or sid not in mine:
+        # A resumed TUI and its MCP server can have different Codex ancestors.
+        # Bind this call to the exact host-supplied ID when the hook recorded
+        # the same ID in the Codex rollout filename. Never reassign the hook PID.
+        record = ss.get(thread_id, {})
+        rollout = Path(str(record.get('transcript', '')).replace(chr(92), '/')).name
+        hook_match = (bool(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', thread_id))
+                      and rollout.startswith('rollout-') and rollout.endswith('-' + thread_id + '.jsonl'))
+        if thread_id and thread_id not in mine and not hook_match:
+            sys.exit('Dropship: Codex supplied a thread ID but its hook has no matching rollout registration. '
+                     'Check the Hypernym SessionStart and UserPromptSubmit hooks in this thread.')
+        if not sid or (sid not in mine and not hook_match):
             sys.exit('Dropship: this window is not registered yet. Ask your user to type any prompt in it (after '
                      '/rename), then try again.')
         r = ss[sid]
