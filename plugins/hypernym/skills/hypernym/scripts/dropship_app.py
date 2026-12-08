@@ -58,6 +58,8 @@ def database(sid):
                 "CREATE TABLE IF NOT EXISTS events(at TEXT DEFAULT CURRENT_TIMESTAMP, "
                 "event TEXT, peer TEXT, ticket TEXT, detail TEXT)"
             )
+            db.execute("CREATE TABLE IF NOT EXISTS expected_guests(name TEXT PRIMARY KEY,display TEXT,bound TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS guest_arrivals(name TEXT,peer TEXT,PRIMARY KEY(name,peer))")
         yield db
 
 
@@ -112,6 +114,59 @@ def settings(sid):
     return json.loads(path.read_text())
 
 
+def grant_role(db, key, embassy, peer):
+    caps = ["access"]
+    if embassy["role"] == "operator":
+        caps.append("job")
+        if key != "embassy":
+            caps.append("edit")
+            if embassy["project"]:
+                caps.append("publish")
+    db.executemany("INSERT OR IGNORE INTO grants VALUES(?,?)", [(peer, cap) for cap in caps])
+
+
+def expected_arrival(db, cfg, sid, peer, claimed=""):
+    pid, session = peer.split("/")
+    policy = d.friend_policy(pid)
+    if pid not in d.friend_names() or policy["blocked"] or (policy["scope"] is not None and sid not in policy["scope"]):
+        return None
+    aliases = d.load(d.HOME / "nicknames.json", {})
+    nickname = aliases.get(pid, "").casefold()
+    label = d.friend_names()[pid].casefold()
+    waiting = dict(db.execute("SELECT name,display FROM expected_guests WHERE bound IS NULL"))
+    if nickname in waiting and sum(alias.casefold() == nickname for alias in aliases.values()) == 1:
+        bind_guest(db, cfg, nickname, peer)
+        return None
+    name = next((value for value in (claimed.casefold(),label,session.casefold()) if value in waiting), None)
+    if name:
+        db.execute("INSERT OR IGNORE INTO guest_arrivals VALUES(?,?)", (name, peer))
+        return (f"Expected guest {waiting[name]} may have arrived from {label}/{session} ({pid}). "
+                f"Ask the local owner to verify the device, then say “recognize {waiting[name]} as {peer}”.")
+    return None
+
+
+def bind_guest(db, cfg, name, peer):
+    if db.execute("UPDATE expected_guests SET bound=? WHERE name=? AND bound IS NULL",(peer,name)).rowcount != 1:
+        raise ValueError("This guest is already assigned or was never invited.")
+    grant_role(db, cfg["app"], cfg["embassy"], peer)
+    log(db, "guest-recognized", peer, detail=name)
+
+
+def recognize(sid, name, peer):
+    cfg = settings(sid)
+    with database(sid) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        name = name.casefold()
+        if not db.execute("SELECT 1 FROM guest_arrivals WHERE name=? AND peer=?", (name,peer)).fetchone():
+            raise ValueError("No matching authenticated arrival for this invitation.")
+        pid = peer.split("/")[0]
+        policy = d.friend_policy(pid)
+        if pid not in d.friend_names() or policy["blocked"] or (policy["scope"] is not None and sid not in policy["scope"]):
+            raise ValueError("This device cannot reach this Embassy.")
+        bind_guest(db, cfg, name, peer)
+    return f"Recognized {name} at {peer} with the role from your setup."
+
+
 def owner_command(sid, args, cwd, embassy=None):
     """Called only by the local user's prompt hook. No MCP action can grant privileges."""
     if len(args) < 2:
@@ -160,15 +215,9 @@ def owner_command(sid, args, cwd, embassy=None):
                 raise ValueError("Host agreement mismatch.")
             with database(sid) as db, db:
                 for peer in embassy["peers"]:
-                    caps = ["access"]
-                    if embassy["role"] == "operator":
-                        caps.append("job")
-                        if key != "embassy":
-                            caps.append("edit")
-                            if embassy["project"]:
-                                caps.append("publish")
-                    for cap in caps:
-                        db.execute("INSERT OR IGNORE INTO grants VALUES(?,?)",(peer,cap))
+                    grant_role(db, key, embassy, peer)
+                db.executemany("INSERT OR IGNORE INTO expected_guests(name,display) VALUES(?,?)",
+                               [(name.casefold(),name) for name in embassy.get("expected",[])])
                 log(db,"embassy-confirmed", detail=json.dumps(embassy,sort_keys=True))
         d.set_borg(sid, True)
         return card(key, sid)
@@ -280,6 +329,9 @@ def parse_selection(args):
         if len(base)!=1:
             raise ValueError("Provide the job instructions.")
         job_text(base[0])
+    elif row["kind"] == "permissions" and base:
+        if len(base) != 1 or len(job_text(base[0])) > 80:
+            raise ValueError("Use the name under which you were invited.")
     elif base:
         raise ValueError("This selection takes no revision.")
     return row
@@ -353,9 +405,6 @@ def receive(sid, message):
     peer = pid + "/" + message.get("from_s", "")
     with database(sid) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        if "embassy" in cfg and not granted(db,peer,"access"):
-            log(db,"refused",peer,detail="no Embassy access")
-            return None
         try:
             if not text.startswith(PREFIX) or not PEER.fullmatch(peer):
                 raise ValueError("outside inventory or missing sender identity")
@@ -374,6 +423,11 @@ def receive(sid, message):
         except (ValueError, KeyError) as e:
             log(db, "refused", peer, detail=str(e))
             return None
+        if "embassy" in cfg and not granted(db,peer,"access"):
+            notice = expected_arrival(db, cfg, sid, peer, job_text(base[0]) if base else "") if row["kind"] == "permissions" and cfg["embassy"].get("expected") else None
+            if not granted(db,peer,"access"):
+                log(db,"refused",peer,detail="no Embassy access")
+                return dict(message,via="notice",body=notice) if notice else None
         ticket = hashlib.sha256((peer + " " + nonce).encode()).hexdigest()[:32]
         previous = db.execute("SELECT * FROM requests WHERE ticket=?", (ticket,)).fetchone()
         revision = " ".join(base)

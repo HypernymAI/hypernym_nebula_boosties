@@ -26,6 +26,8 @@ Check with `claude plugin list` and `/nebula:shield-status`.
 
 In a named window, say **“Set up an Embassy”** for a guided interview, or **“Setup assist: …”** followed by the whole brief. For example, “Setup assist: Create a general planetarium help desk. Give aurora/design operator access and use the funny mailbox voice.” The assistant fills the template, resolves named Dropship sessions, and asks together about missing details. Review the purpose, template, people, grants and voice, then say **yes** to activate it. You can change the draft before confirming. Existing interviews accept ordinary replies too.
 
+Any Embassy can reserve its selected role for expected people before their devices appear. Give their names during setup. On authenticated Roamer check-in a unique owner-assigned local nickname can bind the first arriving session automatically. Otherwise the owner recognizes the arriving device once. A guest whose device has a different name can append `as THEIR INVITED NAME` to the Roamer command. The granted identity and the recognition are recorded.
+
 General Embassies work in any workspace. Choose the Marvel Modulum template for presentation editing and publishing. Its publisher needs a linked project.
 
 The Marvel Modulum pack issues a public Roamer URL, QR image and pasteable command. Stage the card at the URL’s site path using `apps/marvel-modulum/stage.py DESTINATION URL`. A teammate scans the page or opens it on their computer and copies **Copy Roamer command** into their own added Dropship window. The controller returns the permissions assigned to that authenticated device and session. The phone can hand off the public URL without signing in.

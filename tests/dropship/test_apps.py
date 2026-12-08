@@ -183,6 +183,40 @@ class AppTests(unittest.TestCase):
         self.assertFalse((a.storage(sid)/"host.json").exists())
         self.assertIn("QR image", embassy.conversational(sid, "looks good", self.root))
 
+    def test_expected_guests_before_devices_are_online(self):
+        import dropship_embassy as embassy
+        sid = "event-host"
+        d.save(d.SESSIONS / (sid + ".json"), {"name":"event", "exposed":True, "borg":False, "n":0})
+        embassy.command(sid, ["setup"], self.root)
+        guests = ["Visiting Curator", "Panelist"]
+        review = embassy.assist(sid, dict(subject="Opening night", template="general", peers=guests,
+                                          role="operator", voice="plain"))
+        self.assertIn("Visiting Curator", review)
+        embassy.conversational(sid, "yes", self.root)
+        cfg = a.settings(sid)
+        self.assertEqual(cfg["embassy"]["peers"], [])
+        args = a.permission_args("0123456789abcdef/event/"+cfg["binding"], "embassy")
+        def arrival(name):
+            payload = base64.urlsafe_b64encode(name.encode()).decode().rstrip("=")
+            return a.receive(sid, dict(self.packet(args + [payload]), to_s="event"))
+        self.assertIsNone(arrival(guests[0]))  # device initially scoped to another host
+        self.enter(patch.object(d, "friend_policy", return_value={"blocked":False, "scope":[sid]}))
+        self.assertIsNone(arrival("Uninvited"))
+        self.assertEqual(arrival(guests[0])["via"], "notice")
+        with a.database(sid) as db:
+            self.assertFalse(a.granted(db, PEER, "job"))
+        a.recognize(sid, guests[0], PEER)
+        with a.database(sid) as db:
+            self.assertTrue(a.granted(db, PEER, "job"))
+        a.owner_command(sid, ["revoke","embassy",PEER,"access"], self.root)
+        self.assertIsNone(arrival(guests[0]))
+        other = self.packet(args)
+        other.update(to_s="event", from_s="second")
+        d.save(d.HOME / "nicknames.json", {PID:"Panelist"})
+        self.assertIn("app_ticket", a.receive(sid, other))
+        with a.database(sid) as db:
+            self.assertTrue(a.granted(db, PID+"/second","job"))
+
     def test_edit_backup_replay_policy_and_stale_revision(self):
         before = self.rev()
         args = self.args("website.compact", base=before)

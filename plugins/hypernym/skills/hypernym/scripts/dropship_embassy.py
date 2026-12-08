@@ -43,34 +43,30 @@ def peer_choices():
             for session in sessions.get(pid, []) if isinstance(session, str) and d.SESSION_RE.fullmatch(session)}
 
 
-def resolve_peers(answer):
-    if answer.lower() in ('later', 'just me', 'only me', 'nobody yet', 'skip', 'no one yet'):
-        return []
-    choices = peer_choices()
+def set_recipients(draft, items):
     friends = {name: pid for pid, name in d.friend_names().items()}
-    peers = []
-    for item in re.split(r'(?:,|\s+and\s+|\s+)', answer.lower()):
+    peers, expected = set(), {}
+    for item in items:
         item = item.strip().lstrip('#')
-        if not item:
-            continue
-        name, sep, session = item.partition('/')
-        matches = [peer for label, peer in choices.items() if label.split('/')[0] == name]
-        if not sep and len(matches) == 1:
-            peer = matches[0]
-        elif sep:
+        if '/' in item:
+            name, session = item.lower().split('/', 1)
             peer = friends.get(name, name) + '/' + session
+            verify_friend(peer)
+            peers.add(peer)
+        elif 1 <= len(item) <= 80 and item[0].isalnum() and all(c.isalnum() or c in " ._’-'" for c in item):
+            expected[item.casefold()] = item
         else:
-            raise ValueError('Which named Dropship window do you mean?')
-        verify_friend(peer)
-        peers.append(peer)
-    if not peers:
-        raise ValueError('Name a teammate or say “later”.')
-    return sorted(set(peers))
+            raise ValueError('Give each guest a name or a known device/session.')
+    draft.update(peers=sorted(peers), expected=sorted(expected.values(), key=str.casefold))
 
 
 def conversational(sid, prompt, cwd):
     """Only the local prompt hook calls this. The review is bound to the draft shown."""
     path = a.storage(sid) / 'interview.json'
+    if (a.storage(sid) / 'host.json').is_file():
+        match = re.fullmatch(r'recognize (.{1,80}) as ([0-9a-f]{16}/[a-z0-9._-]+)', prompt.strip(), re.I)
+        if match:
+            return a.recognize(sid, match[1], match[2].lower())
     start = prompt.strip().casefold().rstrip('.!') in (
         'set up an embassy', 'set up my embassy', 'set up this embassy', 'start embassy setup',
         'set up a dropship embassy', 'start the embassy interview')
@@ -98,6 +94,8 @@ def conversational(sid, prompt, cwd):
             for field in ('voice', 'role', 'peers', 'app', 'subject'):
                 if field in draft:
                     del draft[field]
+                    if field == 'peers':
+                        draft.pop('expected', None)
                     if field == 'app':
                         draft.pop('project', None)
                         draft['root'] = draft.get('launch', draft['root'])
@@ -121,12 +119,6 @@ def conversational(sid, prompt, cwd):
                 answer = SITE_APP
             elif value in ('general purpose', 'general embassy', 'general questions', 'questions and jobs'):
                 answer = 'general'
-        elif 'peers' not in draft:
-            try:
-                peers = resolve_peers(answer)
-            except ValueError as error:
-                return assist_note(sid, str(error) + ' ' + interview(sid, ['setup'], cwd))
-            answer = ' '.join(peers) or 'later'
         elif 'role' not in draft:
             if value in ('read only', 'read-only', 'reader', 'readers', 'just questions', 'questions only'):
                 answer = 'reader'
@@ -145,7 +137,7 @@ def conversational(sid, prompt, cwd):
 def assist_note(sid, question):
     return ('[Embassy setup assistant] Interview your local user in ordinary language. Use dropship_embassy_draft '
             'to record all fields supported by their message together. Preserve earlier answers unless corrected. '
-            'Infer the presentation template for an explicit Marvel Modulum site request. Never infer access, '
+            'Save expected guest names even when no device is advertised. Do not ask for device IDs. Infer the presentation template for an explicit Marvel Modulum site request. Never infer access, '
             'recipients or publishing authority from their mere mention. Ask about remaining fields together. '
             'Display the returned review before inviting yes. No commands for the user to copy. '
             'Known device/session names: ' + (', '.join(sorted(peer_choices())) or 'none currently advertised') +
@@ -174,13 +166,13 @@ def assist(sid, fields):
             peers = fields['peers']
             if not isinstance(peers, list) or not all(isinstance(p,str) and p.strip() for p in peers):
                 raise ValueError('Supply named sessions, or an empty list for nobody.')
-            draft['peers'] = resolve_peers(','.join(peers)) if peers else []
+            set_recipients(draft, peers)
         for field, options in [('role', ('reader','operator')), ('voice', ('plain','gsv'))]:
             if field in fields:
                 if fields[field] not in options:
                     raise ValueError('Unrecognized ' + field)
                 draft[field] = fields[field]
-        if draft.get('peers') == []:
+        if draft.get('peers') == [] and not draft.get('expected'):
             draft['role'] = 'reader'
         draft.pop('reviewed', None)
         required = [('subject','purpose'),('app','template'),('peers','who may use it'),('role','their access'),('voice','preferred voice')]
@@ -219,7 +211,7 @@ def review(draft):
             capabilities += ' Production publishing is available.' if draft['project'] else ' Production publishing is disabled.'
     return (f"Embassy {draft['subject']}, pack {draft['app']}, workspace {draft['root']}. "
             f"Authorized device/sessions: {', '.join(draft['peers']) or 'nobody yet'}. Role: {draft['role']}. "
-            f"Voice: {draft['voice']}. {capabilities} External workers need their own authority. "
+            f"Expected guests: {', '.join(draft.get('expected', [])) or 'none'}. Voice: {draft['voice']}. {capabilities} External workers need their own authority. "
             "Does this look right? Say yes to create it, or back to change the last answer.")
 
 
@@ -271,8 +263,15 @@ def interview(sid, words, cwd):
         elif 'app' not in draft:
             select_template(draft, ' '.join(values))
         elif 'peers' not in draft:
-            draft['peers'] = resolve_peers(' '.join(values))
-            if not draft['peers']:
+            answer = ' '.join(values)
+            if answer.casefold() in ('later','just me','only me','nobody yet','skip','no one yet'):
+                items = []
+            elif all('/' in value for value in values):
+                items = values
+            else:
+                items = re.split(r'\s*,\s*|\s+and\s+', answer, flags=re.I)
+            set_recipients(draft, items)
+            if not draft['peers'] and not draft['expected']:
                 draft['role'] = 'reader'
         elif 'role' not in draft and values in (['reader'],['operator']):
             draft['role']=values[0]
@@ -290,7 +289,7 @@ def interview(sid, words, cwd):
     if 'peers' not in draft:
         options = ', '.join(sorted(peer_choices()))
         return ('Who should have access? ' + ('I can see ' + options + '. ' if options else '') +
-                'Name their Dropship window, or say “later” to start with nobody.')
+                'Name the people you expect, even if they are offline.')
     if 'role' not in draft:
         actions = 'submit jobs'
         if draft['app'] == SITE_APP:

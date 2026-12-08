@@ -3404,7 +3404,10 @@ def hook_prompt(raw: str) -> str:
                 words = cmd.group(2).strip().split(None, 2)
                 key, route = embassy.route(words[0] if words else '')
                 args = embassy.a.permission_args(route, key)
-                if len(words) > 1:
+                if len(words) == 3 and words[1].casefold() == 'as':
+                    args.append(base64.urlsafe_b64encode(words[2].encode()).decode().rstrip('='))
+                    embassy.a.parse_selection(args)
+                elif len(words) > 1:
                     if key != embassy.GENERAL or len(words) != 3 or words[1] not in ('ask','job'):
                         raise ValueError('Append ask QUESTION or job REQUEST to a general Embassy code.')
                     args[2] = 'embassy.inquiry' if words[1] == 'ask' else 'embassy.job'

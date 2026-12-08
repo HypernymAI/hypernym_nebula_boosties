@@ -58,7 +58,7 @@ TOOLS = [
      'description':'Setup assistant for a local owner interview. Prepare their stated settings in one call. Omit unknown fields and ask together. Show the returned review. Only a subsequent local owner confirmation activates the Embassy.',
      'inputSchema':{'type':'object','additionalProperties':False,'properties':{
          'subject':{'type':'string'},'template':{'type':'string','enum':['general','marvel-modulum']},
-         'peers':{'type':'array','items':{'type':'string'},'description':'Explicit known device/session names. Empty only if the owner wants nobody yet.'},
+         'peers':{'type':'array','items':{'type':'string'},'description':'Expected people, including offline guests, or known device/session names. Empty only if the owner wants nobody yet.'},
          'role':{'type':'string','enum':['reader','operator']},'voice':{'type':'string','enum':['plain','gsv']}}}},
     {'name': 'dropship_app',
      'description': 'Share this dedicated Borg window’s website and local QR, submit a selection explicitly chosen '
