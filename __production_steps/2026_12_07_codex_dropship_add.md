@@ -1,0 +1,1 @@
+Hypernym 0.7.77: verified Dropship add in the helen-codex thread on #chris. The session displayed its full address, #chris/helen-codex, and the following status hook listed that address under Your sessions.
