@@ -23,7 +23,7 @@ src = repo / "plugins/hypernym/skills/hypernym/scripts"
 site = opts.site.resolve()
 scratch = tempfile.TemporaryDirectory(prefix="dropship-app-accept-")
 tmp = Path(scratch.name).resolve()
-public = tmp / "site"
+public = tmp / "nvidia_presentation_december_2026"
 public.mkdir()
 sys.path.insert(0, str(src))
 sys.path.insert(0, str(repo / "apps/marvel-modulum"))
@@ -96,7 +96,7 @@ def hook(role, prompt):
             "hook-prompt",
             input=json.dumps(
                 dict(
-                    prompt=prompt, session_id=role + "-test-session", transcript_path=str(tr), cwd=str(public)
+                    prompt=prompt, session_id=role + "-test-session", transcript_path=str(tr), cwd=str(public.parent)
                 )
             ),
         )
@@ -104,7 +104,9 @@ def hook(role, prompt):
 
 
 tool("editor", "import dropship as d,json,sys;p=json.loads(sys.argv[1]);d.save(d.FRIENDS,{p['id']:dict(p,how='home wi-fi')})",json.dumps(ids["reader"]))
-assert "Which known" in hook("editor", "hypernym dropship embassy setup")
+assert "What is this Embassy for" in hook("editor", "hypernym dropship embassy setup")
+assert "Choose general" in hook("editor", "hypernym dropship embassy answer Demonstration")
+assert "Which known" in hook("editor", "hypernym dropship embassy answer marvel-modulum")
 assert "Choose reader" in hook("editor", "hypernym dropship embassy answer "+ids["reader"]["id"]+"/reader")
 assert "GSV" in hook("editor", "hypernym dropship embassy answer operator")
 review = hook("editor", "hypernym dropship embassy answer gsv")

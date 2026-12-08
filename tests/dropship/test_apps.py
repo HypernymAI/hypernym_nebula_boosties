@@ -135,6 +135,39 @@ class AppTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 site.patch_spec(json.dumps(dict(change, file=name)), self.user)
 
+    def test_local_embassy_without_vercel(self):
+        import dropship_embassy as embassy
+        sid = "local-only"
+        root = self.base / "local-workspace"
+        root.mkdir()
+        d.save(d.SESSIONS / (sid + ".json"), {"name": "local-demo", "exposed": True, "borg": True, "n": 0})
+        run = lambda words: embassy.command(sid, words, root)
+        self.assertIn("What is this Embassy for", run(["setup"]))
+        run(["answer", "Planetarium", "scheduling"])
+        self.assertIn("Which known", run(["answer", "general"]))
+        run(["answer", PEER])
+        run(["answer", "operator"])
+        review = run(["answer", "plain"])
+        self.assertIn("Planetarium scheduling", review)
+        card = run(["confirm", review.split()[-1]])
+        self.assertIn("QR image", card)
+        key, route = embassy.route(card.splitlines()[0].split()[-1])
+        self.assertEqual(key, "embassy")
+        self.assertEqual(a.settings(sid)["app"], key)
+        self.assertIn("Planetarium scheduling", (a.storage(sid) / "card.html").read_text())
+        args = a.permission_args(route, key)
+        args[2] = "embassy.inquiry"
+        args[3] = a.app(key)["rows"][args[2]]["digest"]
+        args.append(base64.urlsafe_b64encode(b"When is the next show?").decode().rstrip("="))
+        message = dict(self.packet(args), to_s="local-demo")
+        self.assertIn("When is the next show?", a.receive(sid, message)["body"])
+        self.assertIsNone(a.settings(sid)["project"])
+        with a.database(sid) as db:
+            self.assertTrue(a.granted(db, PEER, "job"))
+            self.assertFalse(a.granted(db, PEER, "publish"))
+        with self.assertRaisesRegex(ValueError, "no website actions"):
+            a.owner_command(sid, ["grant", "embassy", PEER, "publish"], root)
+
     def test_edit_backup_replay_policy_and_stale_revision(self):
         before = self.rev()
         args = self.args("website.compact", base=before)

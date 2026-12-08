@@ -35,6 +35,12 @@ def project(root, app):
     return {k: link[k] for k in ("orgId", "projectId", "projectName")}
 
 
+def optional_project(root, inventory):
+    if not os.path.lexists(root / ".vercel/project.json"):
+        return None
+    return project(root, inventory)
+
+
 def files(root, inventory):
     allowed = set(inventory["siteFiles"])
     # The deployable website is a closed set. A new public file needs a catalog change.
@@ -91,7 +97,9 @@ def patch_spec(payload, inventory):
 
 def perform(cfg, inventory, row, base, private, ticket, audit):
     root = Path(cfg["root"])
-    if project(root, inventory) != cfg["project"]:
+    if row["kind"] == "publish" and not cfg["project"]:
+        raise ValueError("This Embassy has no linked production project.")
+    if cfg["project"] and project(root, inventory) != cfg["project"]:
         raise ValueError("The project link changed.")
     data = files(root, inventory)
     before = revision(data)
