@@ -54,6 +54,15 @@ CALL = threading.local()
 
 DIR_PROP = {'type': 'string', 'description': 'Path of the git repo (default: the working directory).'}
 TOOLS = [
+    {'name': 'dropship_app',
+     'description': 'Share this dedicated Borg window’s website and local QR, submit a selection explicitly chosen '
+                    'by your user, or execute a verified ticket issued to this app window under its local grants. '
+                    'Use the existing approved item for a restricted recipient.',
+     'inputSchema': {'type':'object', 'required':['action','command'], 'properties':{
+         'action':{'type':'string','enum':['share','run','execute','reply']},
+         'command':{'type':'string','description':'App ID for share, copied catalog arguments for run, ticket for execute.'},
+         'answer':{'type':'string','description':'Public answer for a question reply. Omit for action receipts.'},
+         'under':{'type':'string','description':'Existing approved item for this recipient.'}}}},
     {'name': 'dropship_local',
      'description': 'Show this computer identity (action "identity"), or add THIS session to Dropship (action "register") after your user has given it a name with /rename; it checks the name and that the session is listed. Renaming the computer and nicknames are typed by your user only.',
      'inputSchema': {'type': 'object', 'required': ['action'], 'properties': {
@@ -400,6 +409,15 @@ def call_tool(name: str, arguments: dict) -> tuple:
         if action in ('name', 'nickname'):
             args.append(arguments['name'] if 'name' in arguments else '')
         return run_dropship(args)
+    if name == 'dropship_app':
+        action = arguments['action']
+        if action not in ('share','run','execute','reply'):
+            return 'Unknown Dropship app action.', True
+        env = {'DROPSHIP_UNDER':arguments['under']} if arguments.get('under') else {}
+        args = ['app', action, *arguments['command'].split()]
+        if action == 'reply' and arguments.get('answer'):
+            args.append(arguments['answer'])
+        return run_dropship(args, env, timeout=270)
     if name == 'dropship_tracer':
         env = {'DROPSHIP_AS': arguments['as_session']} if 'as_session' in arguments and arguments['as_session'] else {}
         args = ['tracer', arguments['tracer']] if 'tracer' in arguments and arguments['tracer'] else (

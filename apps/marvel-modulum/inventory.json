@@ -1,0 +1,120 @@
+{
+  "id": "marvel-modulum",
+  "title": "Marvel Modulum",
+  "edition": 1,
+  "website": "https://marvel-modulum.vercel.app/dropship/",
+  "questions": {
+    "explain": "Explain {title} using the supplied material. Preserve the stated conditions.",
+    "evidence": "What did this measurement establish, and under which conditions? Cite its source.",
+    "limits": "Which conclusions are supported by this evidence, and which still require measurement?",
+    "caption": "Draft a one-sentence presentation caption grounded in this material."
+  },
+  "categories": {
+    "assembly": {
+      "title": "The six components",
+      "source": "Presentation · logical assembly",
+      "input": "Mischief — The workshop: Mischief gives a rider its task, tools, project permissions and an independent check on the code it changes. It binds the working identity to a project stable.\nMarvel — Identity: A Marvel carries its personality card and durable identity across turns. A fresh rider can read shared project memory through its consent policy.\nAtlas — Addressing: The Atlas publishes the briefing, names, import graph and placement order. The Walker names a file or stage from this menu when it makes a blitz.\nModulum — Placement: Modulum resolves the blitz against served names and places the model-specific KV renders in order. At turn end the borrowed pages can leave the active context.\nBCB — Working band: Boots trims the active band. Bracers protects what the question needs and drives recall. Cape conserves material shed from the live context.\nLibrarian — Project recall: The librarian indexes retained segments and recalls relevant passages under the rider’s permissions. A frequently used source can have a native render for each compatible model.",
+      "questions": [
+        "explain",
+        "caption"
+      ]
+    },
+    "corpus": {
+      "title": "Corpus intake",
+      "source": "Measurement sheets · Run waterfall_fast2_20261113_1840 · BCB memory build thesis §17.3, November 2026",
+      "input": "528,905 → 28,672 MiniMax M2.7 received sixteen pages of War and Peace as a single drop. Boots scored the input in roughly 2.8 seconds. Selection took about 5 milliseconds. Prefilling the selected band took 90.8 seconds of the roughly 99-second drop. This run used 18.4× fewer prefill tokens than a full read. Across sixteen planted passages it answered 15 needle questions, 10 preceding-detail questions and one following-detail question correctly. These scores describe one corpus and one seed.",
+      "questions": [
+        "explain",
+        "evidence",
+        "limits",
+        "caption"
+      ]
+    },
+    "placement": {
+      "title": "Read versus place",
+      "source": "Measurement sheets · Run rc_d16_20261207 · n11c0 · reading_coherence · December 2026",
+      "input": "146 seconds saved MiniMax M2.7 Q4, width 16. In the first composition, both arms built the same 38,882 front cells from eight source files. Reading took 153.1 seconds. Placing already-forged pages took 7.1 seconds. This measures the build before the subsequent reading task. First-time forging and persistent storage are additional costs.",
+      "questions": [
+        "explain",
+        "evidence",
+        "limits",
+        "caption"
+      ]
+    },
+    "rider": {
+      "title": "A fresh rider",
+      "source": "Measurement sheets · Mischief project-memory benchmark · BCB memory build thesis §§18.7, 18.11–18.14",
+      "input": "4/4 versus 0/4 Across four large-project comparisons, a new rider answered the shared project memory question in every BCB run. The control missed in every run. In one traced success, the rider's scoped query reached shared project memory and delivered seven segments totaling 505 tokens. The larger 128-file, 499,151-token project used chunked absorption. Its working rider recovered both needles. Its fresh rider missed on the first ask and recovered the answer on re-ask. This is a separate workload from the single-drop corpus test.",
+      "questions": [
+        "explain",
+        "evidence",
+        "limits",
+        "caption"
+      ]
+    },
+    "ttft": {
+      "title": "First streamed token",
+      "source": "Measurement sheets · e2e_granite_20260525_013703 · e2e_full10_20260524_232637 · Librarian end-to-end benchmark §§0bis–0ter",
+      "input": "One hundred turns per model in the end-to-end librarian benchmark. TTFT is measured at the first streamed content delta. The score column gives the benchmark’s average probe score. Model Median p95 Score Granite 4.0 Micro Q4 390 ms 1,279 ms 0.514 Llama 3.1 8B Q4 460 ms 2,279 ms 0.891 A dedicated small-model aggregator consuming another model’s returns would require its own measurement.",
+      "questions": [
+        "explain",
+        "evidence",
+        "limits",
+        "caption"
+      ]
+    },
+    "tip": {
+      "title": "Sampling the tip",
+      "source": "Measurement sheets · edge50_graph_batch_20261208 · blitz_distribution · December 2026",
+      "input": "900 draws Fifty two-page edges, two temperatures, nine seeds. Each draw had a 40-token budget. Same-width native replays reproduced all 900 token sequences and raw embeddings. A nine-branch wave averaged 7.68 seconds against 1.55 seconds for one branch. At temperature 0.6, 32 of 50 edges returned the correct first address by plurality. On 45 of 50, at least one of nine responses contained the correct address. The latter measures what a verifier could recover with access to the expected answer. Blind selection, longer reasoning and cross-model transfer have separate acceptance criteria.",
+      "questions": [
+        "explain",
+        "evidence",
+        "limits",
+        "caption"
+      ]
+    },
+    "render": {
+      "title": "What crosses a model swap?",
+      "source": "Measurement sheets · Mischief design §11 · Modulum spell and render contract · Blitz model-card binding, December 2026",
+      "input": "A Marvel handle identifies the rider. Its personality card conditions how it works. The shared project memory store holds source material under the project’s permissions. A model card selects the inference weights and calibration. Keeping those identities distinct lets a second model work from the same permitted source. Stored representation How the next model uses it Source text and its address Fetch through the librarian, including BM25 retrieval, then tokenize for the receiving model. Embedding Search in the encoder’s vector space and return the identified source. Record the encoder with the vector. Rendered KV page For a frequently requested object, reuse a render compatible with the receiving model and cache geometry. Forge a compatible page when needed. A complete access-history graph linking each request, source revision, render, permission, and resulting answer is a design objective. The fresh-rider trace demonstrates a measured subset of that chain.",
+      "questions": [
+        "explain",
+        "limits",
+        "caption"
+      ]
+    }
+  },
+  "edits": {
+    "original": {
+      "title": "Restore the original introduction",
+      "text": "A working memory for a model that can leave a document, return to it, and carry its own identity between turns."
+    },
+    "compact": {
+      "title": "Use the short introduction",
+      "text": "See how a Marvel leaves a document, recalls permitted project material, and carries its identity between turns."
+    }
+  },
+  "vercel": {
+    "project": "marvel-modulum",
+    "scope": "chris-hypernymais-projects"
+  },
+  "siteFiles": [
+    "index.html",
+    "evidence.html",
+    "brand.css",
+    "presentation.css",
+    "presentation.js",
+    "drawing.js",
+    "assets/assembly.jpg",
+    "assets/vellum.jpg",
+    "assets/hypernym-logo.png",
+    "assets/ibm-plex-mono-regular.woff2",
+    "dropship/index.html",
+    "dropship/app.js",
+    "dropship/app.css",
+    "dropship/catalog.json",
+    "dropship/card.json",
+    "dropship/card.svg"
+  ]
+}

@@ -22,6 +22,16 @@ command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh; cla
 Then tell the user to **restart Claude Code once**, and to say **"hypernym login"** in that session to connect Zephyr.
 Check with `claude plugin list` and `/nebula:shield-status`.
 
+## Dropship Embassy for Marvel Modulum
+
+Open a dedicated named window in the directory linked to the Marvel Modulum Vercel project. Type `hypernym dropship embassy setup`. The interview asks which existing friend device IDs and session names may use the project, whether they are readers or operators, and whether this Borg uses plain receipts or the GSV mailbox personality. Review the exact project and grants, then paste the confirmation printed by your window.
+
+The Embassy issues a public Roamer URL, QR image and pasteable command. Stage the card at the URL’s site path using `apps/marvel-modulum/stage.py DESTINATION URL`. A teammate scans the page or opens it on their computer and copies **Copy Roamer command** into their own added Dropship window. The controller returns the permissions assigned to that authenticated device and session. The phone can hand off the public URL without signing in.
+
+Readers can select prepacked questions. Operators can also submit project jobs, patch the presentation’s HTML, CSS and JavaScript, and publish a specific revision. Before the first mutation the owner reviews and seals the source using `hypernym dropship app seal marvel-modulum REVISION`. Native edits verify a backup before writing. The publisher checks the resulting revision and linked Vercel project. The owner can inspect `hypernym dropship app history marvel-modulum` and revoke access using `hypernym dropship app revoke marvel-modulum MACHINE-ID/SESSION access`.
+
+A job conveys instructions to the Embassy. Each responding worker still needs its own authority. The local snapshots and ledger are accessible to processes running with the controller’s filesystem privileges. Independent backup custody and production recovery testing are outstanding. [Protocol, acceptance evidence and release limits](apps/marvel-modulum/REVIEW.md).
+
 ## Requirements
 
 - **Claude Code** for nebula. hypernym also runs in **Codex** and **Google Antigravity** (see the sections at the end).
