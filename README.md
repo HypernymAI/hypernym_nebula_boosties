@@ -24,7 +24,9 @@ Check with `claude plugin list` and `/nebula:shield-status`.
 
 ## Dropship Embassy
 
-Open a dedicated named window in any workspace. Give the Embassy a name or purpose, then choose **general** for arbitrary questions and delegated jobs. The general pack needs only Dropship. It issues a pasteable Roamer code, QR and self-contained HTML card you can host anywhere. Append `ask YOUR QUESTION` or `job YOUR REQUEST` to its Roamer command. Choose **marvel-modulum** to enable that presentation’s catalog and site tools. Only its production publishing needs Vercel. Type `hypernym dropship embassy setup`. The interview asks which existing friend device IDs and session names may use the project, whether they are readers or operators, and whether this Borg uses plain receipts or the GSV mailbox personality. Review the exact project and grants, then paste the confirmation printed by your window.
+In a named window, say **“Set up an Embassy”** for a guided interview, or **“Setup assist: …”** followed by the whole brief. For example, “Setup assist: Create a general planetarium help desk. Give aurora/design operator access and use the funny mailbox voice.” The assistant fills the template, resolves named Dropship sessions, and asks together about missing details. Review the purpose, template, people, grants and voice, then say **yes** to activate it. You can change the draft before confirming. Existing interviews accept ordinary replies too.
+
+General Embassies work in any workspace. Choose the Marvel Modulum template for presentation editing and publishing. Its publisher needs a linked project.
 
 The Marvel Modulum pack issues a public Roamer URL, QR image and pasteable command. Stage the card at the URL’s site path using `apps/marvel-modulum/stage.py DESTINATION URL`. A teammate scans the page or opens it on their computer and copies **Copy Roamer command** into their own added Dropship window. The controller returns the permissions assigned to that authenticated device and session. The phone can hand off the public URL without signing in.
 

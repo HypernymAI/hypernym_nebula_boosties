@@ -3386,6 +3386,14 @@ def hook_prompt(raw: str) -> str:
                    for ln in lines]
         return through(approval_note('\n'.join(results)))
     cmd = CMD_RE.match(prompt.strip())
+    if not cmd:
+        import dropship_embassy as embassy
+        try:
+            response = embassy.conversational(_sid(sid), prompt, rec['cwd'])
+        except (ValueError, OSError, KeyError) as exc:
+            response = str(exc)
+        if response is not None:
+            return through(response if response.startswith('[Embassy setup assistant]') else approval_note(response))
     if cmd and cmd.group(1).lower() == 'add' and cmd.group(2).strip().startswith('dsp1-'):
         return through('Use dropship_tracer with the pasted invitation and this session name: ' + rec['name'])
     if cmd and cmd.group(1).lower() in ('embassy','roam'):
@@ -3405,7 +3413,11 @@ def hook_prompt(raw: str) -> str:
                     embassy.a.parse_selection(args)
                 return through('Send your selection by calling dropship_app action run with command '
                                + json.dumps(' '.join(args)) + '. The host replies through Dropship.')
-            result = embassy.command(_sid(sid),cmd.group(2).split(),rec['cwd'])
+            parts = cmd.group(2).split()
+            if parts[:1] in (['setup'], ['assist']) and len(parts) > 1:
+                question = embassy.command(_sid(sid), ['setup'], rec['cwd'])
+                return through(embassy.assist_note(_sid(sid), question))
+            result = embassy.command(_sid(sid),parts,rec['cwd'])
             return through(approval_note(result))
         except (ValueError,OSError,KeyError) as e:
             return through(approval_note(str(e)))
@@ -3954,6 +3966,17 @@ def status_text() -> str:
 
 def main() -> int:
     a = sys.argv[1:]
+    if a[:1] == ['embassy-draft'] and len(a) == 2:
+        import dropship_embassy
+        try:
+            sid = calling_session()
+            if not sid:
+                raise ValueError('Use the named interview window.')
+            print(dropship_embassy.assist(sid, json.loads(a[1])))
+            return 0
+        except (ValueError, OSError, KeyError) as exc:
+            print(str(exc))
+            return 1
     if a[:1] == ['app']:
         import dropship_app as app
         try:

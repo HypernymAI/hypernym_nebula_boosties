@@ -54,6 +54,12 @@ CALL = threading.local()
 
 DIR_PROP = {'type': 'string', 'description': 'Path of the git repo (default: the working directory).'}
 TOOLS = [
+    {'name':'dropship_embassy_draft',
+     'description':'Setup assistant for a local owner interview. Prepare their stated settings in one call. Omit unknown fields and ask together. Show the returned review. Only a subsequent local owner confirmation activates the Embassy.',
+     'inputSchema':{'type':'object','additionalProperties':False,'properties':{
+         'subject':{'type':'string'},'template':{'type':'string','enum':['general','marvel-modulum']},
+         'peers':{'type':'array','items':{'type':'string'},'description':'Explicit known device/session names. Empty only if the owner wants nobody yet.'},
+         'role':{'type':'string','enum':['reader','operator']},'voice':{'type':'string','enum':['plain','gsv']}}}},
     {'name': 'dropship_app',
      'description': 'Share this dedicated Borg window’s website and local QR, submit a selection explicitly chosen '
                     'by your user, or execute a verified ticket issued to this app window under its local grants. '
@@ -409,6 +415,8 @@ def call_tool(name: str, arguments: dict) -> tuple:
         if action in ('name', 'nickname'):
             args.append(arguments['name'] if 'name' in arguments else '')
         return run_dropship(args)
+    if name == 'dropship_embassy_draft':
+        return run_dropship(['embassy-draft', json.dumps(arguments)])
     if name == 'dropship_app':
         action = arguments['action']
         if action not in ('share','run','execute','reply'):

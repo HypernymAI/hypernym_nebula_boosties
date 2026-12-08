@@ -1,6 +1,8 @@
 """Owner interview and public Roamer handoff. The card is a locator, never a credential."""
 import hashlib
 import json
+import re
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -29,8 +31,186 @@ def context(sid):
         GSV if pack == 'gsv' else 'Use plain delivery receipts.'))
 
 
+def digest(draft):
+    fields = {key: value for key, value in draft.items() if key != 'reviewed'}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def peer_choices():
+    sessions = d.state().get('sessions_by_id', {})
+    return {name + '/' + session: pid + '/' + session
+            for pid, name in d.friend_names().items() if not d.friend_policy(pid)['blocked']
+            for session in sessions.get(pid, []) if isinstance(session, str) and d.SESSION_RE.fullmatch(session)}
+
+
+def resolve_peers(answer):
+    if answer.lower() in ('later', 'just me', 'only me', 'nobody yet', 'skip', 'no one yet'):
+        return []
+    choices = peer_choices()
+    friends = {name: pid for pid, name in d.friend_names().items()}
+    peers = []
+    for item in re.split(r'(?:,|\s+and\s+|\s+)', answer.lower()):
+        item = item.strip().lstrip('#')
+        if not item:
+            continue
+        name, sep, session = item.partition('/')
+        matches = [peer for label, peer in choices.items() if label.split('/')[0] == name]
+        if not sep and len(matches) == 1:
+            peer = matches[0]
+        elif sep:
+            peer = friends.get(name, name) + '/' + session
+        else:
+            raise ValueError('Which named Dropship window do you mean?')
+        verify_friend(peer)
+        peers.append(peer)
+    if not peers:
+        raise ValueError('Name a teammate or say “later”.')
+    return sorted(set(peers))
+
+
+def conversational(sid, prompt, cwd):
+    """Only the local prompt hook calls this. The review is bound to the draft shown."""
+    path = a.storage(sid) / 'interview.json'
+    start = prompt.strip().casefold().rstrip('.!') in (
+        'set up an embassy', 'set up my embassy', 'set up this embassy', 'start embassy setup',
+        'set up a dropship embassy', 'start the embassy interview')
+    bulk_start = re.match(r'^(?:please )?(?:set up (?:an?|my|this) (?:dropship )?embassy|(?:embassy )?setup assist(?:ant)?|start (?:the )?embassy setup)\b', prompt.strip(), re.I)
+    if not start and not bulk_start and not path.is_file():
+        return None
+    if prompt.startswith(('[Dropship]', '<dropship-', '<channel', '/')):
+        return None
+    with a.operation_lock(sid) if path.exists() else nullcontext():
+        if not path.exists():
+            question = command(sid, ['setup'], cwd)
+            if bulk_start and not start:
+                return assist_note(sid, question)
+            return question
+        draft = json.loads(path.read_text())
+        answer = ' '.join(prompt.split())
+        value = answer.casefold().rstrip('.!?')
+        if bulk_start and not start:
+            return assist_note(sid, interview(sid, ['setup'], cwd))
+        if start or value in ('help', 'repeat', 'what are my options'):
+            return interview(sid, ['setup'], cwd)
+        if value in ('cancel', 'cancel setup', 'stop the interview'):
+            return interview(sid, ['cancel'], cwd)
+        if value in ('back', 'go back', 'change my answer'):
+            for field in ('voice', 'role', 'peers', 'app', 'subject'):
+                if field in draft:
+                    del draft[field]
+                    if field == 'app':
+                        draft.pop('project', None)
+                        draft['root'] = draft.get('launch', draft['root'])
+                    break
+            draft.pop('reviewed', None)
+            d.save(path, draft)
+            return interview(sid, ['setup'], cwd)
+        if all(k in draft for k in ('subject','app','peers','role','voice')):
+            if value in ('yes', 'yes please', 'looks good', 'confirm', 'create it', 'yes create it') and draft.get('reviewed') == digest(draft):
+                return interview(sid, ['confirm', digest(draft)], cwd)
+            return assist_note(sid, interview(sid, ['setup'], cwd))
+        if len(answer.split()) >= 12:
+            return assist_note(sid, interview(sid, ['setup'], cwd))
+        if 'subject' not in draft:
+            if prompt.strip().endswith('?'):
+                return 'Describe what you want your teammates to accomplish through this window.'
+        elif 'app' not in draft:
+            if value in ('yes', 'yes please') and suggests_marvel(draft):
+                answer = SITE_APP
+            elif value in ('marvel', 'marvel modulum', 'the website', 'the presentation', 'website tools', 'presentation tools', 'use the presentation tools'):
+                answer = SITE_APP
+            elif value in ('general purpose', 'general embassy', 'general questions', 'questions and jobs'):
+                answer = 'general'
+        elif 'peers' not in draft:
+            try:
+                peers = resolve_peers(answer)
+            except ValueError as error:
+                return assist_note(sid, str(error) + ' ' + interview(sid, ['setup'], cwd))
+            answer = ' '.join(peers) or 'later'
+        elif 'role' not in draft:
+            if value in ('read only', 'read-only', 'reader', 'readers', 'just questions', 'questions only'):
+                answer = 'reader'
+            elif value in ('operator', 'operators', 'full access', 'edit and publish', 'let them edit and publish', 'run jobs', 'let them run jobs'):
+                answer = 'operator'
+        elif value in ('funny', 'the funny one', 'gsv', 'gsv mailbox', 'reluctant mailbox', 'the gsv mailbox'):
+            answer = 'gsv'
+        elif value in ('plain', 'plain receipts', 'straightforward', 'professional'):
+            answer = 'plain'
+        try:
+            return interview(sid, ['answer', *answer.split()], cwd)
+        except ValueError as error:
+            return assist_note(sid, str(error) + ' ' + interview(sid, ['setup'], cwd))
+
+
+def assist_note(sid, question):
+    return ('[Embassy setup assistant] Interview your local user in ordinary language. Use dropship_embassy_draft '
+            'to record all fields supported by their message together. Preserve earlier answers unless corrected. '
+            'Infer the presentation template for an explicit Marvel Modulum site request. Never infer access, '
+            'recipients or publishing authority from their mere mention. Ask about remaining fields together. '
+            'Display the returned review before inviting yes. No commands for the user to copy. '
+            'Known device/session names: ' + (', '.join(sorted(peer_choices())) or 'none currently advertised') +
+            '. Current step: ' + question)
+
+
+def assist(sid, fields):
+    """Prepare a draft only; activation requires a subsequent local confirmation."""
+    path = a.storage(sid) / 'interview.json'
+    if not path.is_file():
+        raise ValueError('Ask the local owner to start the Embassy interview in this window.')
+    if not isinstance(fields, dict) or set(fields) - {'subject','template','peers','role','voice'}:
+        raise ValueError('Unknown setup field.')
+    with a.operation_lock(sid):
+        draft = json.loads(path.read_text())
+        if 'project' in draft and 'app' not in draft:
+            draft.update(app=SITE_APP, subject='Marvel Modulum')
+        subject = fields.get('subject')
+        if subject is not None:
+            if not isinstance(subject, str) or not subject.strip() or len(subject) > 200 or not subject.isprintable():
+                raise ValueError('Give the Embassy a short purpose.')
+            draft['subject'] = subject.strip()
+        if 'template' in fields:
+            select_template(draft, fields['template'])
+        if 'peers' in fields:
+            peers = fields['peers']
+            if not isinstance(peers, list) or not all(isinstance(p,str) and p.strip() for p in peers):
+                raise ValueError('Supply named sessions, or an empty list for nobody.')
+            draft['peers'] = resolve_peers(','.join(peers)) if peers else []
+        for field, options in [('role', ('reader','operator')), ('voice', ('plain','gsv'))]:
+            if field in fields:
+                if fields[field] not in options:
+                    raise ValueError('Unrecognized ' + field)
+                draft[field] = fields[field]
+        if draft.get('peers') == []:
+            draft['role'] = 'reader'
+        draft.pop('reviewed', None)
+        required = [('subject','purpose'),('app','template'),('peers','who may use it'),('role','their access'),('voice','preferred voice')]
+        missing = [label for key,label in required if key not in draft]
+        if missing:
+            d.save(path, draft)
+            return 'Draft saved. Still needed: ' + ', '.join(missing) + '. Ask only for these details in ordinary language.'
+        draft['reviewed'] = digest(draft)
+        d.save(path, draft)
+        return review(draft)
+
+
+def select_template(draft, name):
+    if name not in ('general', SITE_APP):
+        raise ValueError('Choose general or Marvel Modulum.')
+    root = Path(draft.get('launch', draft['root']))
+    project = None
+    if name == SITE_APP:
+        child = root / 'nvidia_presentation_december_2026'
+        if not (root / '.vercel/project.json').exists() and not child.is_symlink() and (child / '.vercel/project.json').is_file():
+            root = child
+        project = site.optional_project(root, a.app(SITE_APP))
+    draft.update(root=str(root), project=project, app=GENERAL if name == 'general' else SITE_APP)
+
+
+def suggests_marvel(draft):
+    return 'marvel modulum' in draft.get('subject', '').lower().replace('-', ' ')
+
+
 def review(draft):
-    nonce = hashlib.sha256(json.dumps(draft,sort_keys=True).encode()).hexdigest()[:16]
     capabilities = 'Questions and permission lookup.'
     if draft['role'] == 'operator':
         capabilities += ' Delegated jobs.'
@@ -38,9 +218,9 @@ def review(draft):
             capabilities += ' Edits to sealed presentation files.'
             capabilities += ' Production publishing is available.' if draft['project'] else ' Production publishing is disabled.'
     return (f"Embassy {draft['subject']}, pack {draft['app']}, workspace {draft['root']}. "
-            f"Authorized device/sessions: {', '.join(draft['peers'])}. Role: {draft['role']}. "
+            f"Authorized device/sessions: {', '.join(draft['peers']) or 'nobody yet'}. Role: {draft['role']}. "
             f"Voice: {draft['voice']}. {capabilities} External workers need their own authority. "
-            f"Confirm with hypernym dropship embassy confirm {nonce}")
+            "Does this look right? Say yes to create it, or back to change the last answer.")
 
 
 def command(sid, words, cwd):
@@ -68,8 +248,8 @@ def interview(sid, words, cwd):
         draft.update(app=SITE_APP, subject='Marvel Modulum')
     if Path(cwd).resolve() not in (Path(draft['root']), Path(draft.get('launch',draft['root']))):
         raise ValueError('Resume in the original project directory.')
-    if words[:1]==['confirm'] and 'voice' in draft:
-        if len(words)!=2 or review(draft).split()[-1]!=words[1]:
+    if words[:1]==['confirm'] and all(k in draft for k in ('subject','app','peers','role','voice')):
+        if len(words)!=2 or digest(draft)!=words[1]:
             raise ValueError('Confirm the exact current review.')
         if draft['app'] == SITE_APP and site.optional_project(Path(draft['root']),a.app(SITE_APP))!=draft['project']:
             raise ValueError('The linked project changed.')
@@ -89,41 +269,37 @@ def interview(sid, words, cwd):
                 raise ValueError('Use a short printable name or purpose.')
             draft['subject'] = subject
         elif 'app' not in draft:
-            if values not in (['general'], [SITE_APP]):
-                raise ValueError('Choose general or marvel-modulum.')
-            draft['app'] = GENERAL if values == ['general'] else SITE_APP
-            draft['project'] = None
-            if draft['app'] == SITE_APP:
-                root = Path(draft['root'])
-                child = root / 'nvidia_presentation_december_2026'
-                if not (root / '.vercel/project.json').exists() and not child.is_symlink() and (child / '.vercel/project.json').is_file():
-                    root = child
-                draft.update(root=str(root), project=site.optional_project(root,a.app(SITE_APP)))
+            select_template(draft, ' '.join(values))
         elif 'peers' not in draft:
-            for peer in values:
-                verify_friend(peer)
-            draft['peers']=sorted(set(values))
+            draft['peers'] = resolve_peers(' '.join(values))
+            if not draft['peers']:
+                draft['role'] = 'reader'
         elif 'role' not in draft and values in (['reader'],['operator']):
             draft['role']=values[0]
         elif 'role' in draft and 'voice' not in draft and values in (['gsv'],['plain']):
             draft['voice']=values[0]
         else:
-            raise ValueError('Choose one of the listed answers, or cancel and restart.')
+            raise ValueError('I need a clear choice for this setting.')
         d.save(path,draft)
     if 'subject' not in draft:
-        return 'What is this Embassy for? Type hypernym dropship embassy answer followed by its name or purpose.'
+        return 'What is this Embassy for? Describe what teammates should be able to do.'
     if 'app' not in draft:
-        return 'Choose general for questions and delegated jobs on any subject, or marvel-modulum for its presentation tools. Type hypernym dropship embassy answer GENERAL_OR_PACK.'
+        if suggests_marvel(draft):
+            return 'You mentioned Marvel Modulum. Should I use its presentation tools? You can say yes or choose general.'
+        return 'Which template fits: general questions and jobs, or the Marvel Modulum presentation?'
     if 'peers' not in draft:
-        return (f"Host {draft['subject']} ({draft['app']}) in {draft['root']}. Which known device/session(s) may use it? "
-                'Type hypernym dropship embassy answer MACHINE-ID/SESSION [MACHINE-ID/SESSION ...].')
+        options = ', '.join(sorted(peer_choices()))
+        return ('Who should have access? ' + ('I can see ' + options + '. ' if options else '') +
+                'Name their Dropship window, or say “later” to start with nobody.')
     if 'role' not in draft:
-        actions = 'project jobs, edit and publish' if draft['project'] else 'project jobs and local edits'
-        if draft['app'] == GENERAL:
-            actions = 'questions and delegated jobs'
-        return f'Choose reader (public questions) or operator ({actions}). Type hypernym dropship embassy answer ROLE.'
+        actions = 'submit jobs'
+        if draft['app'] == SITE_APP:
+            actions += ', edit the presentation' + (' and publish' if draft['project'] else '')
+        return f'Should they only ask questions, or also {actions}?'
     if 'voice' not in draft:
-        return 'Choose the GSV mailbox or plain receipts. Type hypernym dropship embassy answer gsv or plain.'
+        return 'Which voice should the Embassy use: plain receipts or the funny GSV mailbox?'
+    draft['reviewed'] = digest(draft)
+    d.save(path, draft)
     return review(draft)
 
 

@@ -104,15 +104,14 @@ def hook(role, prompt):
 
 
 tool("editor", "import dropship as d,json,sys;p=json.loads(sys.argv[1]);d.save(d.FRIENDS,{p['id']:dict(p,how='home wi-fi')})",json.dumps(ids["reader"]))
-assert "What is this Embassy for" in hook("editor", "hypernym dropship embassy setup")
-assert "Choose general" in hook("editor", "hypernym dropship embassy answer Demonstration")
-assert "Which known" in hook("editor", "hypernym dropship embassy answer marvel-modulum")
-assert "Choose reader" in hook("editor", "hypernym dropship embassy answer "+ids["reader"]["id"]+"/reader")
-assert "GSV" in hook("editor", "hypernym dropship embassy answer operator")
-review = hook("editor", "hypernym dropship embassy answer gsv")
+assert "What is this Embassy for" in hook("editor", "set up an embassy")
+assert "presentation tools" in hook("editor", "Marvel Modulum website")
+assert "Who should" in hook("editor", "yes")
+assert "only ask" in hook("editor", "reader/reader")
+assert "GSV" in hook("editor", "edit and publish")
+assert "Does this look right" in hook("editor", "the funny one")
+share = hook("editor", "yes")
 import re
-confirmation = re.search(r"embassy confirm ([0-9a-f]{16})",review)[1]
-share = hook("editor", "hypernym dropship embassy confirm "+confirmation)
 assert "QR image" in share, share
 card = next(x for x in share.splitlines() if x.startswith("https://"))
 stage.stage(public / "dropship", card)
@@ -269,6 +268,13 @@ if opts.model:
     print(
         "PASS real Codex answer returned to the original sender over signed Dropship: " + response, flush=True
     )
+brief = "Setup assist: a general help desk for the signed editor device. Let them run jobs and use plain receipts."
+assert "dropship_embassy_draft" in hook("reader", brief)
+draft = dict(subject="Help desk", template="general", peers=["editor/editor"], role="operator", voice="plain")
+review = tool("reader", None, "embassy-draft", json.dumps(draft))
+assert "Delegated jobs" in review and ids["editor"]["id"] in review
+assert "QR image" in hook("reader", "yes")
+print("PASS one-brief setup assistant, native session-bound draft, and owner confirmation", flush=True)
 for srv in endpoints.values():
     srv.shutdown()
 

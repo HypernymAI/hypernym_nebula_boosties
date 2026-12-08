@@ -144,12 +144,12 @@ class AppTests(unittest.TestCase):
         run = lambda words: embassy.command(sid, words, root)
         self.assertIn("What is this Embassy for", run(["setup"]))
         run(["answer", "Planetarium", "scheduling"])
-        self.assertIn("Which known", run(["answer", "general"]))
+        self.assertIn("Who should", run(["answer", "general"]))
         run(["answer", PEER])
         run(["answer", "operator"])
         review = run(["answer", "plain"])
         self.assertIn("Planetarium scheduling", review)
-        card = run(["confirm", review.split()[-1]])
+        card = embassy.conversational(sid, "yes", root)
         self.assertIn("QR image", card)
         key, route = embassy.route(card.splitlines()[0].split()[-1])
         self.assertEqual(key, "embassy")
@@ -167,6 +167,21 @@ class AppTests(unittest.TestCase):
             self.assertFalse(a.granted(db, PEER, "publish"))
         with self.assertRaisesRegex(ValueError, "no website actions"):
             a.owner_command(sid, ["grant", "embassy", PEER, "publish"], root)
+
+    def test_one_message_draft_before_local_confirmation(self):
+        import dropship_embassy as embassy
+        sid = "batch-setup"
+        d.save(d.SESSIONS / (sid + ".json"), {"name":"batch", "exposed":True, "borg":False, "n":0})
+        note = embassy.conversational(sid, "Setup assist: create a planetarium help desk for my team", self.root)
+        self.assertIn("dropship_embassy_draft", note)
+        partial = embassy.assist(sid, dict(subject="Planetarium", template="general", voice="plain"))
+        self.assertIn("who may use it", partial)
+        self.assertFalse((a.storage(sid)/"host.json").exists())
+        review = embassy.assist(sid, dict(peers=["friend/teammate"], role="operator"))
+        self.assertIn(PEER, review)
+        self.assertIn("Delegated jobs", review)
+        self.assertFalse((a.storage(sid)/"host.json").exists())
+        self.assertIn("QR image", embassy.conversational(sid, "looks good", self.root))
 
     def test_edit_backup_replay_policy_and_stale_revision(self):
         before = self.rev()
