@@ -63,11 +63,11 @@ def main() -> None:
     transcript = event['transcript_path'] if 'transcript_path' in event else rec['transcript']
     rec = dropship.register(event['session_id'], transcript, event['cwd'])
     lines.append('Dropship · ' + dropship.addr(dropship.identity()['name'], rec['name']))
-    lines.append(dropship.status_text())
     unread = sum(1 for m in dropship.inbox() if m['dir'] == 'in'
                  and 'owner' in m and m['owner'] == event['session_id']
                  and rec['n'] is not None and m['n'] > rec['n'])
-    lines.append(f'Unread for this session: {unread}')
+    if unread:
+        lines[-1] += f' · {unread} unread'
     line = '\n'.join(lines)
     key = change_key(line)
     SHOWN.mkdir(parents=True, exist_ok=True)
