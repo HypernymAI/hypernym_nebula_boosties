@@ -2684,7 +2684,12 @@ def unread_for(session_id: str) -> list:
     result = []
     for msg in msgs:
         if msg['n'] > last and msg['dir'] == 'in' and msg.get('owner') == sid and allowed_for(msg, sid):
-            rendered = receive(sid, msg)
+            try:
+                rendered = receive(sid, msg)
+            except Exception as exc:                  # never lose mail to an app error: it stays in the inbox
+                log(f'app filter failed on message {msg["n"]} for {sid}: {exc!r}')
+                rendered = (f'[Dropship] A message from #{msg.get("from", "?")} could not be processed ({type(exc).__name__}); '
+                            'it is kept in the inbox. Tell your user.')
             if rendered is not None:
                 result.append(rendered)
     return result
@@ -3393,6 +3398,8 @@ def hook_prompt(raw: str) -> str:
         except (ValueError, OSError, KeyError) as exc:
             response = str(exc)
         if response is not None:
+            if response.startswith(embassy.BLOCK):     # the owner's own review, shown to them, never to the agent
+                return json.dumps({'decision': 'block', 'reason': response[len(embassy.BLOCK):]})
             return through(response if response.startswith('[Embassy setup assistant]') else approval_note(response))
     if cmd and cmd.group(1).lower() == 'add' and cmd.group(2).strip().startswith('dsp1-'):
         return through('Use dropship_tracer with the pasted invitation and this session name: ' + rec['name'])
@@ -3414,6 +3421,7 @@ def hook_prompt(raw: str) -> str:
                     args[3] = embassy.a.app(key)['rows'][args[2]]['digest']
                     args.append(base64.urlsafe_b64encode(words[2].encode()).decode().rstrip('='))
                     embassy.a.parse_selection(args)
+                embassy.a.user_selected(_sid(sid), args)
                 return through('Send your selection by calling dropship_app action run with command '
                                + json.dumps(' '.join(args)) + '. The host replies through Dropship.')
             parts = cmd.group(2).split()
@@ -3430,6 +3438,7 @@ def hook_prompt(raw: str) -> str:
         try:
             if words[:1] == ['run']:
                 app.parse_selection(words[1:])
+                app.user_selected(_sid(sid), words[1:])
                 return through('Your user selected a catalog operation. Call dropship_app with action run and '
                                'command exactly ' + json.dumps(' '.join(words[1:])) +
                                '. Report the submission result and any reply separately.')

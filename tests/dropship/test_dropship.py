@@ -27,6 +27,7 @@ DROPSHIP = SCRIPTS / 'dropship.py'
 RUN_ROOT = Path(__file__).resolve().parent / '.run'
 RUN = RUN_ROOT / time.strftime('%Y%m%d-%H%M%S')
 VENV = RUN_ROOT / 'venv'
+os.environ['DROPSHIP_REWAKE'] = '0'   # these windows use the Bash listener, whatever Claude Code is installed
 for _old in sorted(p for p in RUN_ROOT.glob('2*') if p.is_dir())[:-2]:   # keep the last runs, not all of them
     shutil.rmtree(_old, ignore_errors=True)
 UDP = '47977'                                  # never the real 47777

@@ -1,6 +1,6 @@
 {
   "name": "hypernym",
-  "version": "0.7.82",
+  "version": "0.7.83",
   "description": "Hypernym tools for Claude Code: repo analyze for the current repo: floats, jobs, packages with drift.",
   "author": {
     "name": "Hypernym"

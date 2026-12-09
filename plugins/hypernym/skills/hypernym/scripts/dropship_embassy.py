@@ -10,6 +10,7 @@ import dropship as d
 import dropship_app as a
 import dropship_site as site
 
+BLOCK = '\x00block:'           # conversational(): show this text to the user directly (UserPromptSubmit block)
 SITE_APP = 'marvel-modulum'
 GENERAL = 'embassy'
 GSV = ('You are the GSV I Assumed There Would Be An Appeal. You lost a bet and now deliver mail precisely. '
@@ -32,7 +33,7 @@ def context(sid):
 
 
 def digest(draft):
-    fields = {key: value for key, value in draft.items() if key != 'reviewed'}
+    fields = {key: value for key, value in draft.items() if key not in ('reviewed', 'shown')}
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -70,7 +71,9 @@ def conversational(sid, prompt, cwd):
     start = prompt.strip().casefold().rstrip('.!') in (
         'set up an embassy', 'set up my embassy', 'set up this embassy', 'start embassy setup',
         'set up a dropship embassy', 'start the embassy interview')
-    bulk_start = re.match(r'^(?:please )?(?:set up (?:an?|my|this) (?:dropship )?embassy|(?:embassy )?setup assist(?:ant)?|start (?:the )?embassy setup)\b', prompt.strip(), re.I)
+    bulk_start = re.match(r'^(?:please )?(?:(?:set up an? (?:dropship )?embassy|(?:embassy )?setup assist(?:ant)?|'
+                          r'start (?:the )?embassy setup)\s*[:,\u2014]|set up an? (?:dropship )?embassy '
+                          r'(?:for|to|with|that)\b)', prompt.strip(), re.I)
     if not start and not bulk_start and not path.is_file():
         return None
     if prompt.startswith(('[Dropship]', '<dropship-', '<channel', '/')):
@@ -101,11 +104,18 @@ def conversational(sid, prompt, cwd):
                         draft['root'] = draft.get('launch', draft['root'])
                     break
             draft.pop('reviewed', None)
+            draft.pop('shown', None)
             d.save(path, draft)
             return interview(sid, ['setup'], cwd)
         if all(k in draft for k in ('subject','app','peers','role','voice')):
-            if value in ('yes', 'yes please', 'looks good', 'confirm', 'create it', 'yes create it') and draft.get('reviewed') == digest(draft):
-                return interview(sid, ['confirm', digest(draft)], cwd)
+            if value in ('yes', 'yes please', 'looks good', 'confirm', 'create it', 'yes create it'):
+                if draft.get('shown') == digest(draft):     # the owner saw exactly this draft, from the hook itself
+                    return interview(sid, ['confirm', digest(draft)], cwd)
+                draft['shown'] = digest(draft)
+                d.save(path, draft)
+                return BLOCK + ('Dropship Embassy — please check exactly what will be created:\n' + review(draft)
+                                .replace('Does this look right? Say yes to create it, or back to change the last answer.',
+                                         '') + '\nIf this is right, type yes again. Type back to change the last answer.')
             return assist_note(sid, interview(sid, ['setup'], cwd))
         if len(answer.split()) >= 12:
             return assist_note(sid, interview(sid, ['setup'], cwd))
@@ -175,12 +185,12 @@ def assist(sid, fields):
         if draft.get('peers') == [] and not draft.get('expected'):
             draft['role'] = 'reader'
         draft.pop('reviewed', None)
+        draft.pop('shown', None)                     # any change by the agent needs a fresh owner review
         required = [('subject','purpose'),('app','template'),('peers','who may use it'),('role','their access'),('voice','preferred voice')]
         missing = [label for key,label in required if key not in draft]
         if missing:
             d.save(path, draft)
             return 'Draft saved. Still needed: ' + ', '.join(missing) + '. Ask only for these details in ordinary language.'
-        draft['reviewed'] = digest(draft)
         d.save(path, draft)
         return review(draft)
 
@@ -203,9 +213,11 @@ def suggests_marvel(draft):
 
 
 def review(draft):
-    capabilities = 'Questions and permission lookup.'
+    capabilities = ('Questions and permission lookup. Questions reach this window\'s agent, which keeps its own tools '
+                    'and permissions on this computer.')
     if draft['role'] == 'operator':
-        capabilities += ' Delegated jobs.'
+        capabilities += (' Delegated jobs: guests can give this window\'s agent tasks, which it carries out with its '
+                         'own permissions on this computer.')
         if draft['app'] == SITE_APP:
             capabilities += ' Edits to sealed presentation files.'
             capabilities += ' Production publishing is available.' if draft['project'] else ' Production publishing is disabled.'
@@ -297,8 +309,6 @@ def interview(sid, words, cwd):
         return f'Should they only ask questions, or also {actions}?'
     if 'voice' not in draft:
         return 'Which voice should the Embassy use: plain receipts or the funny GSV mailbox?'
-    draft['reviewed'] = digest(draft)
-    d.save(path, draft)
     return review(draft)
 
 

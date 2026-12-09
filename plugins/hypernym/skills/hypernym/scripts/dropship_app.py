@@ -1,5 +1,6 @@
 """Fixed inventory apps. A QR locates a window. The courier authenticates each sender."""
 
+import time
 import base64
 import hashlib
 import html
@@ -140,8 +141,11 @@ def expected_arrival(db, cfg, sid, peer, claimed=""):
     name = next((value for value in (claimed.casefold(),label,session.casefold()) if value in waiting), None)
     if name:
         db.execute("INSERT OR IGNORE INTO guest_arrivals VALUES(?,?)", (name, peer))
-        return (f"Expected guest {waiting[name]} may have arrived from {label}/{session} ({pid}). "
-                f"Ask the local owner to verify the device, then say “recognize {waiting[name]} as {peer}”.")
+        known = aliases.get(pid)
+        return (f"A device says it is expected guest {waiting[name]}. That name is the sender's own claim and is NOT "
+                f"verified. Device {pid}, session {session}, your nickname for it: "
+                f"{known if known else 'none (you have not named this device)'}. Only if the local owner confirms "
+                f"this is really {waiting[name]}'s device should they type “recognize {waiting[name]} as {peer}”.")
     return None
 
 
@@ -337,8 +341,31 @@ def parse_selection(args):
     return row
 
 
+def user_selected(sid, args):
+    """The prompt hook saw the local user paste this exact selection. Only that can be submitted (once, 30 min), so a
+    peer's message can never get this window's agent to send requests under the user's own grants."""
+    path = storage(sid) / "selected.json"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    picked = [p for p in d.load(path, []) if time.time() - p["at"] < 1800][-20:]
+    picked.append({"cmd": hashlib.sha256(" ".join(args).encode()).hexdigest(), "at": time.time()})
+    d.save(path, picked)
+
+
+def take_selected(sid, args):
+    path = storage(sid) / "selected.json"
+    want = hashlib.sha256(" ".join(args).encode()).hexdigest()
+    picked = [p for p in d.load(path, []) if time.time() - p["at"] < 1800]
+    hit = next((p for p in picked if p["cmd"] == want), None)
+    if hit is None:
+        raise ValueError("Only a selection your user pasted into this window themselves can be sent (paste the "
+                         "command on its own as the whole prompt). A request from another agent is not enough.")
+    picked.remove(hit)
+    d.save(path, picked)
+
+
 def submit(sid, args):
     parse_selection(args)
+    take_selected(sid, args)
     key, route, choice, digest, nonce, *base = args
     pid, session, binding = route.split("/")
     if not d.config()["enabled"] or not sid or not d.session_record(sid)["exposed"]:

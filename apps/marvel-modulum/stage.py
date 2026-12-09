@@ -27,7 +27,10 @@ def stage(dest, link):
     dest.mkdir(parents=True, exist_ok=False)
     for name in ("index.html", "app.js", "app.css"):
         shutil.copyfile(ROOT / "web" / name, dest / name)
-    shutil.copyfile(apps.CATALOG, dest / "catalog.json")
+    public = json.loads(Path(apps.CATALOG).read_text())
+    for card in public.values():
+        card.pop("vercel", None)                         # the deployment account stays on the host
+    (dest / "catalog.json").write_text(json.dumps(public, indent=2) + "\n")
     (dest / "card.json").write_text(json.dumps({"host": query["host"][0]}) + "\n")
     (dest / "card.svg").write_text(apps.qr_svg(link))
 

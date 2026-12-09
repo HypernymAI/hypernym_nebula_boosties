@@ -149,6 +149,10 @@ class AppTests(unittest.TestCase):
         run(["answer", "operator"])
         review = run(["answer", "plain"])
         self.assertIn("Planetarium scheduling", review)
+        shown = embassy.conversational(sid, "yes", root)
+        self.assertTrue(shown.startswith(embassy.BLOCK), "the owner sees the exact review before anything is created")
+        self.assertIn("Planetarium scheduling", shown)
+        self.assertFalse((a.storage(sid) / "host.json").exists())
         card = embassy.conversational(sid, "yes", root)
         self.assertIn("QR image", card)
         key, route = embassy.route(card.splitlines()[0].split()[-1])
@@ -181,7 +185,14 @@ class AppTests(unittest.TestCase):
         self.assertIn(PEER, review)
         self.assertIn("Delegated jobs", review)
         self.assertFalse((a.storage(sid)/"host.json").exists())
-        self.assertIn("QR image", embassy.conversational(sid, "looks good", self.root))
+        self.assertTrue(embassy.conversational(sid, "looks good", self.root).startswith(embassy.BLOCK))
+        # the agent changes who gets access after the owner's review: the next "yes" must not activate it
+        embassy.assist(sid, dict(peers=["friend/teammate", "Mallory"]))
+        again = embassy.conversational(sid, "yes", self.root)
+        self.assertTrue(again.startswith(embassy.BLOCK), "a changed draft is shown to the owner again")
+        self.assertIn("Mallory", again)
+        self.assertFalse((a.storage(sid)/"host.json").exists())
+        self.assertIn("QR image", embassy.conversational(sid, "yes", self.root))
 
     def test_expected_guests_before_devices_are_online(self):
         import dropship_embassy as embassy
@@ -192,6 +203,7 @@ class AppTests(unittest.TestCase):
         review = embassy.assist(sid, dict(subject="Opening night", template="general", peers=guests,
                                           role="operator", voice="plain"))
         self.assertIn("Visiting Curator", review)
+        embassy.conversational(sid, "yes", self.root)
         embassy.conversational(sid, "yes", self.root)
         cfg = a.settings(sid)
         self.assertEqual(cfg["embassy"]["peers"], [])
@@ -347,8 +359,30 @@ class AppTests(unittest.TestCase):
             a.reply(SID, t)
             send.assert_called_once_with("friend/teammate", result, SID, expected_peer_id=PID)
 
+    def test_only_what_the_user_pasted_is_submitted(self):
+        args = [KEY, "3333333333333333/editor/" + "a" * 24, *self.args("assembly.explain")[2:]]
+        with self.assertRaisesRegex(ValueError, "pasted"):
+            a.submit(SID, args)                              # an agent acting on a peer's message
+        a.user_selected(SID, args)
+        with patch.object(a, "take_selected", wraps=a.take_selected) as took, self.assertRaises(ValueError):
+            a.submit(SID, args)                              # passes the paste check, then the route check refuses
+        took.assert_called_once()
+        with self.assertRaisesRegex(ValueError, "pasted"):
+            a.submit(SID, args)                              # one use only
+
+    def test_embassy_start_needs_a_clear_request(self):
+        import dropship_embassy as embassy
+        sid = "no-embassy"
+        d.save(d.SESSIONS / (sid + ".json"), {"name":"plain", "exposed":True, "borg":False, "n":0})
+        for prompt in ("Setup assistant is crashing on line 4, can you look?", "set up my embassy page in nextjs",
+                       "Set up an embassy-style landing page"):
+            self.assertIsNone(embassy.conversational(sid, prompt, self.root), prompt)
+        self.assertFalse((a.storage(sid)/"interview.json").exists())
+        self.assertIn("dropship_embassy_draft", embassy.conversational(sid, "Setup assist: a planetarium help desk", self.root))
+
     def test_sender_identity_and_authentic_route(self):
         self.assertIn("one authenticated",d.send("all/editor","msg",SID,expected_peer_id=PID))
+        a.user_selected(SID, [KEY, "3333333333333333/editor/" + "a" * 24, *self.args("assembly.explain")[2:]])
         self.assertRaises(
             ValueError,
             a.submit,
