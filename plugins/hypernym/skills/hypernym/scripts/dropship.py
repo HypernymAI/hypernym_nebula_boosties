@@ -379,6 +379,8 @@ def _set_policy(peer: str, scope=None, blocked=None, trust: bool = False) -> str
     f = friends[pid]
     if trust:                                           # typed by the person: one of their own computers
         f.pop('scope', None)
+        f.pop('scoped_by', None)
+        f.pop('approvals', None)                        # full access: no approved-items list either
         f['blocked'] = False
         f['own'] = True
     if blocked is not None:
@@ -948,7 +950,7 @@ def _human(size: int) -> str:
 def long_message_auto(pid: str, f: dict, size: int) -> bool:
     """A long message is taken like a message (no question) only from an unrestricted, unscoped, unblocked friend, up
     to LONG_MESSAGE_AUTO bytes and LONG_MESSAGE_AUTO_PER_HOUR per hour; otherwise it is offered like a file."""
-    if restricted(f) or ('scope' in f and f['scope'] is not None) or ('blocked' in f and f['blocked']):
+    if restricted(f) or ('blocked' in f and f['blocked']):
         return False
     if not 0 <= size <= LONG_MESSAGE_AUTO:
         return False
@@ -2237,8 +2239,9 @@ SENT_LOG = HOME / 'sent.jsonl'                     # audit: every send to a rest
 
 
 def restricted(f: dict) -> bool:
-    """A friend whose sends need an approved item: it has an approvals list, or it was paired through a tracer."""
-    return 'approvals' in f or ('scoped_by' in f and f['scoped_by'] == 'tracer')
+    """A friend whose sends need an approved item: only one the user restricted by typing "hypernym dropship approve".
+    (A tracer friend is a normal friend that reaches only the tracer's session; it is not restricted.)"""
+    return 'approvals' in f
 
 
 def approvals_of(f: dict) -> list:

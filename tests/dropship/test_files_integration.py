@@ -452,7 +452,10 @@ class LongMessagesIn(Base):
         self.assertEqual(notices(), [], 'an auto long message gets its notice on arrival')
         tid, offer = make_offer(kind='message', data=b'long text ' * 1000)
         self.c.file_mail('file-offer', SCOPED, 'sam', json.dumps(offer), 'alpha')
-        self.assertEqual(df.in_record(tid, SCOPED)['status'], 'pending')
+        self.assertEqual(df.in_record(tid, SCOPED)['status'], 'accepted', 'a tracer friend is a normal friend')
+        tid, offer = make_offer(kind='message', data=b'long text ' * 1000)
+        self.c.file_mail('file-offer', RES, 'rita', json.dumps(offer), 'alpha')
+        self.assertEqual(df.in_record(tid, RES)['status'], 'pending', 'only a friend the user restricted is asked')
         self.assertIn('[long message]', notices()[-1]['body'])
         for _ in range(d.LONG_MESSAGE_AUTO_PER_HOUR):
             d.long_message_counted(NICK)

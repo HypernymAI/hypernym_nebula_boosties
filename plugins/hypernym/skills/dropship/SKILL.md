@@ -58,7 +58,9 @@ connects that session.
 
 ## Restricted friends and approvals
 
-A friend paired through a tracer (or one given approvals) is **restricted**. Every message to it must name the
+A tracer friend is a normal friend: it reaches only the session whose tracer it accepted (your user can type
+`hypernym dropship trust <friend>` for full access), and it is NOT restricted. A friend becomes **restricted** only
+when your user types `hypernym dropship approve <friend> <item>` for it. Every message to it must then name the
 approved item it is sent under: `dropship_send` with `under` set to the item, exactly as `dropship_status` or the
 friends list shows it, or its number. Without a matching item the send is refused.
 - If a request is only partly covered, send the covered part and put a one-line ask in front of your user: who,
@@ -225,7 +227,7 @@ relay (up to 2 GB per file). Transfers resume after interruptions and are finger
   Downloads; not inside Dropship's own folder, no symbolic links) and `--label PREFIX` (only offers whose label starts
   with PREFIX are automatic; the rest are asked), e.g. `hypernym dropship files gpu-pod-3 auto --into ~/batches
   --label fn7-batch`. `hypernym dropship files <friend> ask` clears all of it; `hypernym dropship files` lists it.
-  Restricted, tracer-scoped or blocked friends are always asked. No tool can set this: if your user wants it, tell
+  Restricted, scoped (e.g. tracer) or blocked friends are always asked. No tool can set this: if your user wants it, tell
   them the exact line to type.
 - `action: list` shows the files offered to and sent from this session.
 - **Notices:** lines marked `[Dropship notice about #peer]` come from this computer's own courier (offers, arrivals,

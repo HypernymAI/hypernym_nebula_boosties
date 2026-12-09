@@ -17,3 +17,14 @@ Known residual risks, not fixed:
 - `unread_count` doesn't apply the app filter, so dropped protocol messages can cause an empty wake.
 - The relaxed Codex thread binding (7555e92) depends on Codex supplying only its own threadId.
 
+## Tracer friends are normal friends again (0.7.84, [ tracer friends unrestricted ])
+
+Since 077a285 (2026-11-17), every friend paired through a tracer was "restricted": each message to them had to name an
+item the user had approved first. Even `hypernym dropship trust` couldn't lift it, because it kept `scoped_by`. Nobody
+asked for this, and code-paired and home Wi-Fi friends were never limited this way. Now:
+- `restricted()` is true only when the user typed `hypernym dropship approve <friend> <item>` (an `approvals` list).
+- A tracer friend still reaches only the tracer's session until the user types `trust`.
+- `trust` clears `scope`, `scoped_by` and `approvals`, so the friend gets full access.
+- Long messages from a scoped friend arrive like any message. Only restricted or blocked friends are asked.
+Existing tracer friends are freed by this automatically, unless the user gave them approvals.
+

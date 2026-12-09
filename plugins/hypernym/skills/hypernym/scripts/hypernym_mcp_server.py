@@ -170,7 +170,7 @@ TOOLS = [
                     "the incoming sender address. Submission is not an agent acknowledgement. Only send what your user wants sent.",
      'inputSchema': {'type': 'object', 'required': ['to', 'body'], 'properties': {
          'to': {'type': 'string'}, 'body': {'type': 'string', 'description': 'Up to 8000 characters.'},
-         'under': {'type': 'string', 'description': "Restricted friends only (e.g. a tracer guest): the approved item this "
+         'under': {'type': 'string', 'description': "Restricted friends only (ones your user gave approvals): the approved item this "
                                                    "message is sent under, exactly as listed by dropship_status / friends, or its number."},
          'as_session': {'type': 'string', 'description': "Your own session's name (given in <dropship-messages>), so "
                                                         "the reply comes back to this session."}}}},

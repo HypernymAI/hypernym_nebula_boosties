@@ -452,7 +452,7 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(df.auto_accept(dict(trusted, scope=[]), 10, {}))
         self.assertFalse(df.auto_accept(dict(trusted, blocked=True), 10, {}))
         self.assertFalse(df.auto_accept(dict(trusted, approvals=[]), 10, {}))
-        self.assertFalse(df.auto_accept(dict(trusted, scoped_by='tracer'), 10, {}))
+        self.assertFalse(df.auto_accept(dict(trusted, scoped_by='tracer', scope=['s1']), 10, {}))   # a tracer is scoped
         self.assertTrue(df.auto_accept(dict(trusted, blocked=False), 10, {}))
         self.assertFalse(df.auto_accept({}, 10, {}))
         self.assertFalse(df.auto_accept({'files': 'auto'}, 10 * G + 1, {}))

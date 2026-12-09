@@ -56,7 +56,8 @@ class AccessTests(unittest.TestCase):
         d._private_dir()
         session('alpha-sid', 'alpha', 100)
         session('beta-sid', 'beta', 200)
-        d.save(d.FRIENDS, {NICK: {'name': 'nick', 'pub': 'x', 'box': 'y', 'scope': ['alpha-sid'], 'scoped_by': 'tracer'}})
+        d.save(d.FRIENDS, {NICK: {'name': 'nick', 'pub': 'x', 'box': 'y', 'scope': ['alpha-sid'], 'scoped_by': 'tracer',
+                                  'approvals': []}})       # restricted by the user (approvals tests)
         d.SENT_LOG.unlink(missing_ok=True)
 
     def as_window(self, host, app='claude', started=STARTED):
@@ -133,6 +134,17 @@ class AccessTests(unittest.TestCase):
         out = d.send(f"{d.identity()['name']}/gamma", 'hello', 'alpha-sid')
         self.assertIn('no added session', out)
         self.assertFalse([m for m in d.inbox() if m['owner'] == 'gamma-sid'])
+
+    def test_a_tracer_friend_is_not_restricted_and_trust_gives_full_access(self):
+        f = {'name': 'yash', 'pub': 'x', 'box': 'y', 'scope': ['alpha-sid'], 'scoped_by': 'tracer'}
+        self.assertFalse(d.restricted(f), 'a tracer only limits which session it reaches, not what may be sent')
+        self.assertTrue(d.restricted(dict(f, approvals=[])), 'restricted only when the user typed approve')
+        d.save(d.FRIENDS, {NICK: dict(f, approvals=[])})
+        d.set_policy(NICK, trust=True)
+        g = d.load(d.FRIENDS, {})[NICK]
+        self.assertFalse(d.restricted(g))
+        self.assertNotIn('scope', g)
+        self.assertNotIn('scoped_by', g)
 
     def test_restricted_friend_cannot_be_reached_through_a_route_without_its_id(self):
         with patch.object(d, 'directory', lambda: {'nick': {'kind': 'relay', 'relay': {}, 'label': 'r'}}), \
