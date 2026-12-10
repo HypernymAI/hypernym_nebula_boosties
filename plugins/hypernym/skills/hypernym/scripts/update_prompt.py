@@ -5,10 +5,19 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 
 def response(event):
     if not isinstance(event, dict) or 'prompt' not in event or not isinstance(event['prompt'], str):
         return None
+    words = event['prompt'].strip().rstrip('.!?').lower().split()
+    if words in (['hypernym'], ['hypernym', 'menu'], ['/hypernym']):
+        import hypernym_menu
+        return {'decision': 'block', 'reason': hypernym_menu.MENU}
+    if words in (['hypernym', 'better'], ['hypernym', 'suggest']):
+        import hypernym_menu
+        return {'decision': 'block', 'reason': hypernym_menu.better(event.get('cwd') or '.', event.get('session_id', ''))}
     if not re.fullmatch(r'\s*(?:hypernym\s+update|/hypernym:hypernym-update|/hypernym-update)\s*[.!]?\s*',
                         event['prompt'], re.IGNORECASE):
         return None

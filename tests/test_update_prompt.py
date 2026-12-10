@@ -35,5 +35,23 @@ class UpdatePromptTests(unittest.TestCase):
                            text=True, capture_output=True, check=True)
         self.assertEqual(json.loads(p.stdout), m.response({'prompt': 'hypernym update'}))
 
+class MenuAndBetter(unittest.TestCase):
+    def test_menu_and_better_go_to_the_user(self):
+        import update_prompt
+        from unittest.mock import patch
+        menu = update_prompt.response({'prompt': 'hypernym'})
+        self.assertEqual(menu['decision'], 'block')
+        self.assertIn('hypernym better', menu['reason'])
+        import hypernym_menu
+        with patch.object(hypernym_menu, 'version_available', return_value='99.0.0'):
+            for p in ('hypernym better', 'Hypernym suggest.'):
+                out = update_prompt.response({'prompt': p, 'cwd': '/', 'session_id': ''})
+                self.assertEqual(out['decision'], 'block')
+                self.assertIn('Recommended', out['reason'])
+                self.assertIn('hypernym update', out['reason'], 'a newer version is recommended')
+        for p in ('hypernym better do the thing', 'make hypernym better', 'fix hypernym'):
+            self.assertIsNone(update_prompt.response({'prompt': p}), p)
+
+
 if __name__ == '__main__':
     unittest.main()
