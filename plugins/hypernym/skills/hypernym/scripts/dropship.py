@@ -250,15 +250,90 @@ def default_name() -> str:
     return name if NAME_RE.match(name) else 'pilot'
 
 
+class IdentityUnreadable(OSError):
+    """identity.json exists but can't be read right now (too many open files, a full disk, a damaged file)."""
+
+
+def _identity_bak() -> Path:
+    return IDENTITY.with_name(IDENTITY.name + '.bak')
+
+
+def _valid_identity(me) -> bool:
+    return isinstance(me, dict) and isinstance(me.get('id'), str) and bool(me['id']) and 'priv' in me
+
+
 def identity() -> dict:
-    me = load(IDENTITY, None)
-    if isinstance(me, dict) and 'id' in me and 'priv' in me:
-        return me
+    """This computer's identity. A NEW one is made only when there has never been one: a read error (too many open
+    files, a full disk, a half-written file) is retried and then refused, never answered by overwriting the real
+    identity, because that silently cuts this computer off from every friend. A missing file comes back from the
+    backup kept next to it."""
+    last = None
+    for attempt in range(6):
+        try:
+            me = json.loads(IDENTITY.read_text())
+        except FileNotFoundError:
+            break
+        except (OSError, ValueError) as e:
+            last = e
+            time.sleep(0.25 * (attempt + 1))
+            continue
+        if _valid_identity(me):
+            try:
+                bak = json.loads(_identity_bak().read_text()) if _identity_bak().exists() else None
+                if not _valid_identity(bak) or bak['id'] != me['id'] or bak.get('name') != me.get('name') \
+                        or bak.get('box_priv') != me.get('box_priv'):
+                    save(_identity_bak(), me)
+            except (OSError, ValueError):
+                pass                                     # the backup is best effort; the identity is fine
+            return me
+        last = ValueError('identity.json has no id or key')
+        time.sleep(0.25 * (attempt + 1))
+    else:
+        raise IdentityUnreadable(f'Dropship cannot read {IDENTITY} ({last}). It will NOT make a new identity, which '
+                                 'would cut this computer off from its friends. Free file handles or disk space, then '
+                                 'retry.')
+    try:
+        bak = json.loads(_identity_bak().read_text())
+    except FileNotFoundError:
+        bak = None
+    except (OSError, ValueError) as e:
+        raise IdentityUnreadable(f'Dropship cannot read its identity backup {_identity_bak()} ({e}); not making a new '
+                                 'identity.')
+    if _valid_identity(bak):
+        save(IDENTITY, bak)
+        log(f"identity.json was missing; restored #{bak.get('name')} ({bak['id']}) from its backup")
+        return bak
     priv = secrets.randbelow(P - 3) + 2
     me = {'id': secrets.token_hex(8), 'name': default_name(), 'priv': format(priv, 'x'),
           'pub': format(pow(G, priv, P), 'x')}
     save(IDENTITY, me)
+    save(_identity_bak(), me)
     return me
+
+
+def keep_identity(me: dict) -> str:
+    """The running courier's identity is the one every friend knows. If identity.json on disk is unreadable or now
+    holds a DIFFERENT identity, put the courier's back (the other one is kept aside) and say so. Called every minute."""
+    try:
+        disk = json.loads(IDENTITY.read_text())
+    except FileNotFoundError:
+        disk = None
+    except ValueError:
+        disk = None                                      # damaged content: the courier's copy is the good one
+    except OSError:
+        return ''                                        # can't even read it now: retry next minute, write nothing
+    if _valid_identity(disk) and disk['id'] == me['id']:
+        if disk.get('name') != me.get('name'):           # a typed rename: the disk wins, adopt it
+            me['name'] = disk['name']
+        return ''
+    if _valid_identity(disk):
+        save(IDENTITY.with_name(f"identity.json.replaced-{disk['id']}-{int(time.time())}"), disk)
+    save(IDENTITY, me)
+    save(_identity_bak(), me)
+    note = (f"identity.json held {'another identity (' + disk['id'] + ')' if _valid_identity(disk) else 'nothing usable'}"
+            f"; restored this computer's own #{me.get('name')} ({me['id']}) from the running courier")
+    log(note)
+    return note
 
 
 # ---------------------------------------------------------------------------------------------------- peer policy
@@ -1507,6 +1582,10 @@ class Courier:
                     dropship_secret.sweep()
                 except ImportError:
                     pass
+                try:
+                    keep_identity(self.me)                     # never let a bad read replace who this computer is
+                except Exception as e:
+                    log(f'identity check failed: {e!r}')
                 try:
                     restore_in_use_copies()
                 except (OSError, ValueError) as e:
@@ -3107,6 +3186,14 @@ def hook_listens(rec: dict) -> bool:
 
 
 def listen_hook(raw: str) -> int:
+    try:
+        return _listen_hook(raw)
+    except OSError as e:                                  # out of file handles, a full disk: quiet, next turn retries
+        log(f'listen-hook skipped: {e}')
+        return 0
+
+
+def _listen_hook(raw: str) -> int:
     """Claude Code SessionStart / Stop hook with asyncRewake: wait in the background for this session's mail, then
     exit 2 so Claude Code wakes the session with it (no Bash task, and it starts by itself after `claude --resume`).
     Exits 0 at once when there is nothing to do: not added, Codex, a channel window, or a listener already running."""
