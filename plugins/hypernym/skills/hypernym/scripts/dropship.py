@@ -505,6 +505,44 @@ def friend_names(friends=None):
     return result
 
 
+FORGOTTEN = HOME / 'forgotten.json'
+
+
+def forgotten() -> dict:
+    """{machine id: its public key} for friends the user forgot. A courier never keeps or re-adds that identity."""
+    f = load(FORGOTTEN, {})
+    return f if isinstance(f, dict) else {}
+
+
+def unforget(pid: str) -> None:
+    f = forgotten()
+    if pid in f:
+        del f[pid]
+        save(FORGOTTEN, f)
+
+
+def forget(peer: str) -> str:
+    """Forget a friend by its label or machine id. Recorded first, so even a courier holding an older copy of the
+    list drops it at its next save instead of writing it back."""
+    target = peer.lstrip('#').lower()
+    with friends_lock():
+        friends = load(FRIENDS, {})
+        labels = friend_names(friends)
+        hits = [pid for pid in friends if pid == target or labels.get(pid) == target or friends[pid].get('name') == target]
+        if len(hits) != 1:
+            return f'Dropship: no single friend called {peer}. Friends: ' + ', '.join(sorted(labels.values()))
+        pid = hits[0]
+        gone = forgotten()
+        gone[pid] = friends[pid].get('pub')
+        save(FORGOTTEN, gone)
+        label = labels.get(pid, pid)
+        del friends[pid]
+        save(FRIENDS, friends)
+    log(f'forgot {label} ({pid})')
+    return (f'Forgot #{label} ({pid}). It stays forgotten; pairing with it again on purpose brings it back, and a '
+            'computer with new keys is a new friend.')
+
+
 def local_control(action, name='', peer=''):
     if action == 'identity':
         me = identity()
@@ -1647,6 +1685,7 @@ class Courier:
         if not NAME_RE.match(name):
             name = 'friend-' + pid[:6]
         with self.lock:
+            unforget(pid)                                # pairing on purpose brings a forgotten friend back
             old = self.friends.get(pid, {})
             if old and (old['pub'] != str(card['pub']) or ('box' in old and old['box'] != str(card['box']))):
                 raise ValueError('Peer keys changed; existing trust was preserved.')
@@ -1680,8 +1719,13 @@ class Courier:
 
     def save_friends(self):
         """Write the in-memory friends without ever overwriting access policy set elsewhere (scope / block are owned
-        by friends.json on disk: a CLI `scope`/`trust`/`block` must survive the courier's next save)."""
+        by friends.json on disk: a CLI `scope`/`trust`/`block` must survive the courier's next save). A friend the user
+        forgot is dropped here, so a courier that loaded the list earlier can never write it back."""
         with friends_lock():
+            gone = forgotten()
+            for pid in [p for p, f in self.friends.items() if p in gone and gone[p] == f.get('pub')]:
+                del self.friends[pid]
+                self.peers.pop(pid, None)
             disk = load(FRIENDS, {})
             for pid, f in self.friends.items():
                 if pid in disk:
@@ -2025,6 +2069,8 @@ class Courier:
                     self.warnings.append(w)
                     log(w)
                 return
+            if known is None and forgotten().get(pid) == pub:
+                return                                   # the user forgot this exact identity: not re-added
             if known is None:
                 self.friends[pid] = {'name': name, 'pub': pub, 'how': 'home wi-fi', 'since': time.time()}
                 if box:
@@ -4414,13 +4460,7 @@ def main() -> int:
             print(str(e))
             return 1
     if len(a) == 2 and a[0] == 'forget':
-        f = load(FRIENDS, {})
-        f = {k: v for k, v in f.items() if v['name'] != a[1].lstrip('#').lower()}
-        save(FRIENDS, f)
-        stop_daemon()
-        time.sleep(1)
-        start_daemon()
-        print(f'Forgot {a[1]}; it will be befriended again on its next beacon.')
+        print(forget(a[1]))
         return 0
     if len(a) == 4 and a[0] == 'relay-add':
         label, url, token = a[1], a[2], a[3]
