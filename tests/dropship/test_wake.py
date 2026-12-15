@@ -34,7 +34,7 @@ class WakeTests(unittest.TestCase):
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
         d.codex_bin = lambda: str(fake)
         d.WAKE_CHECK_S, d.WAKE_GAP_S = 0.1, 0.5
-        for f in (d.INBOX, d.SESSIONS / f'{CODEX_SID}.json', d.HOME / 'wakes.json'):
+        for f in (d.INBOX, d.SESSIONS / f'{CODEX_SID}.json', d.HOME / 'wakes.json', d.HOME / 'wakes_seen.json'):
             if f.exists():
                 f.unlink()
         d.save(d.SESSIONS / f'{CODEX_SID}.json', {
@@ -82,6 +82,20 @@ class WakeTests(unittest.TestCase):
             self.assertEqual(json.loads(d.hook_prompt(raw))['decision'], 'block')
         post()
         self.assertEqual(len(self.run_loop(0.8)), 1)
+
+    def test_no_second_wake_while_the_first_is_still_queued(self):
+        def post():
+            d.append_inbox({'dir': 'in', 'via': 'local', 'from': 'chris', 'to': 'chris', 'owner': CODEX_SID, 'body': 'hi'})
+        post()
+        self.assertEqual(len(self.run_loop(0.4)), 1)
+        self.calls.unlink()
+        rec = d.session_record(CODEX_SID)                   # the window read its mail some other way (a wait, a prompt)
+        rec['n'] = d.inbox()[-1]['n']
+        d.save(d.SESSIONS / f'{CODEX_SID}.json', rec)
+        post()                                              # ...and new mail arrives while the first wake still waits
+        self.assertEqual(self.run_loop(0.8), [], 'the queued wake has not run: no second one stacks up')
+        d.wake_seen(CODEX_SID)                              # the hook saw the first wake run
+        self.assertEqual(len(self.run_loop(0.8)), 1, 'now the new mail gets its wake')
 
     def test_restart_does_not_rewake(self):
         d.append_inbox({'dir': 'in', 'via': 'local', 'from': 'chris', 'to': 'chris', 'to_s': 'codex-box',
