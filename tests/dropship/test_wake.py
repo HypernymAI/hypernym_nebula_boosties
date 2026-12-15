@@ -97,6 +97,18 @@ class WakeTests(unittest.TestCase):
         d.wake_seen(CODEX_SID)                              # the hook saw the first wake run
         self.assertEqual(len(self.run_loop(0.8)), 1, 'now the new mail gets its wake')
 
+    def test_no_wake_while_the_codex_window_is_mid_turn(self):
+        rollout = Path(HOME) / 'rollout-busy.jsonl'
+        rollout.write_text('{}')                              # written just now: the turn is still running
+        rec = d.session_record(CODEX_SID)
+        rec['transcript'] = str(rollout)
+        d.save(d.SESSIONS / f'{CODEX_SID}.json', rec)
+        d.append_inbox({'dir': 'in', 'via': 'local', 'from': 'chris', 'to': 'chris', 'owner': CODEX_SID, 'body': 'hi'})
+        self.assertEqual(self.run_loop(0.6), [], 'busy: it will read its mail itself; nothing queued to go stale')
+        old = time.time() - d.CODEX_IDLE_S - 5
+        os.utime(rollout, (old, old))                         # quiet for a while: idle
+        self.assertEqual(len(self.run_loop(0.6)), 1)
+
     def test_restart_does_not_rewake(self):
         d.append_inbox({'dir': 'in', 'via': 'local', 'from': 'chris', 'to': 'chris', 'to_s': 'codex-box',
                         'owner': CODEX_SID, 'ts': time.time(), 'body': 'hi'})

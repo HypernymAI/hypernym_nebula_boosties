@@ -169,6 +169,19 @@ WAKE_CHECK_S, WAKE_GAP_S, WAKE_TRIES = 2.0, 120.0, 2
 WAKE_PENDING_S = 1800.0                                  # a queued Codex wake not yet run blocks more, up to this long
 
 
+CODEX_IDLE_S = 20.0                                      # a Codex thread whose session file is this quiet is idle
+
+
+def codex_busy(rec: dict) -> bool:
+    """A Codex thread in the middle of a turn keeps writing its rollout file. Codex can't take back a queued prompt,
+    so a wake queued now would run after the turn, usually after the mail was already read: don't queue one."""
+    try:
+        t = rec['transcript'] if 'transcript' in rec else ''
+        return bool(t) and time.time() - Path(t).stat().st_mtime < CODEX_IDLE_S
+    except OSError:
+        return False
+
+
 def wakes_seen() -> dict:
     w = load(HOME / 'wakes_seen.json', {})
     return w if isinstance(w, dict) else {}
@@ -1667,6 +1680,8 @@ class Courier:
                     continue                              # one successful wake covers all mail until a read
                 if not agy and tries < 0 and last_t > wakes_seen().get(sid, 0) and time.time() - last_t < WAKE_PENDING_S:
                     continue                              # the last queued wake hasn't run yet: never stack another
+                if not agy and codex_busy(r):
+                    continue                              # mid-turn: it reads its mail itself; a queued notice goes stale
                 if newest != last_n or tries < 0:
                     tries = 0                             # new mail since the last wake: a fresh batch
                 if tries >= WAKE_TRIES or time.time() - last_t < WAKE_GAP_S:
