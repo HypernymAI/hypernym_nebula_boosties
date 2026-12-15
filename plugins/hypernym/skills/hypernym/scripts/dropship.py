@@ -2036,7 +2036,25 @@ class Courier:
                     self.udp.sendto(b, (dst, UDP_PORT))
                 except (OSError, AttributeError):
                     pass
+            if scoped:                                    # your own computers still see your windows
+                self.beacon_own(card)
             self.stop.wait(BEACON_S)
+
+    def beacon_own(self, card: dict) -> None:
+        """Right after a broadcast that had to leave the windows out, send each of the user's OWN computers on this
+        network the same card WITH the windows, to its address only (the last list it hears is the full one)."""
+        friends = load(FRIENDS, {})
+        with self.lock:
+            lan = [(pid, p['ip']) for pid, p in self.peers.items() if p.get('kind') == 'lan' and p.get('ip')
+                   and time.time() - p['last_seen'] < PEER_GONE_S]
+        for pid, ip in lan:
+            f = friends.get(pid)
+            if not f or not own_computer(f) or f.get('blocked') or 'scope' in f:
+                continue
+            try:
+                self.udp.sendto(json.dumps(dict(card, sessions=self.sessions_now(pid))).encode(), (ip, UDP_PORT))
+            except (OSError, AttributeError):
+                pass
 
     def listen(self):
         while self.home and not self.stop.is_set():
