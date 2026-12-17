@@ -149,11 +149,40 @@ def _private_dir() -> None:
     SESSIONS.mkdir(exist_ok=True)
 
 
+class ReadFailed(OSError):
+    """A file exists but couldn't be read (e.g. the Mac's open-file table was full for a moment). Never treated as
+    "empty": acting on that, or saving the empty default back, is how a window would get dropped from Dropship."""
+
+
 def load(p: Path, default):
-    try:
-        return json.loads(p.read_text())
-    except (OSError, ValueError):
-        return default
+    """JSON from p. Missing file → default. A read that fails (too many open files, a busy disk) is retried for a few
+    seconds and then RAISES ReadFailed; it never returns the default, because callers would act on and save it."""
+    last = None
+    for attempt in range(8):
+        try:
+            return json.loads(p.read_text())
+        except FileNotFoundError:
+            return default
+        except ValueError:
+            return default
+        except OSError as e:
+            last = e
+            time.sleep(min(0.05 * 2 ** attempt, 1.0))
+    raise ReadFailed(f'cannot read {p} right now ({last}); nothing was changed') from last
+
+
+def keep_running(stop, fn):
+    """A courier loop that survives a bad moment: an error is logged and the loop restarts, instead of the thread
+    dying quietly and leaving the courier half alive."""
+    def run():
+        while not stop.is_set():
+            try:
+                fn()
+                return
+            except Exception as e:
+                log(f"{getattr(fn, '__name__', 'loop')} hit {e!r}; restarting in 2 s")
+                stop.wait(2)
+    return run
 
 
 def save(p: Path, data) -> None:
@@ -1794,7 +1823,7 @@ class Courier:
         self.mail = dropship_mail.Mail(self, base)
         for t in (self.mail.listen, self.mail.pinger, self.outbox_loop, self.pairing_loop, self.tracer_loop,
                   self.mailbox_watch, self.files_loop):
-            threading.Thread(target=t, daemon=True).start()
+            threading.Thread(target=keep_running(self.stop, t), daemon=True).start()
 
     def mailbox_watch(self):
         """Follow the mailbox pointer: every MAILBOX_HEALTH_S check the current mailbox; if it is down (e.g. Hypernym
@@ -2032,8 +2061,8 @@ class Courier:
             log(f'open_lan failed: {e}')
             return
         self.udp, self.http, self.home = u, h, True
-        threading.Thread(target=self.listen, daemon=True).start()
-        threading.Thread(target=self.beacon, daemon=True).start()
+        threading.Thread(target=keep_running(self.stop, self.listen), daemon=True).start()
+        threading.Thread(target=keep_running(self.stop, self.beacon), daemon=True).start()
         threading.Thread(target=h.serve_forever, daemon=True).start()
         log(f"home network {self.net['fingerprint']} — listening on {self.net['ip']}:{TCP_PORT}")
 
@@ -2231,7 +2260,7 @@ class Courier:
         signal.signal(signal.SIGTERM, lambda *_: self.stop.set())
         self.start_mail()
         for t in (self.watch, self.poll_relays, self.publish, self.wake_loop):
-            threading.Thread(target=t, daemon=True).start()
+            threading.Thread(target=keep_running(self.stop, t), daemon=True).start()
         log(f"daemon up as {self.me['name']} ({self.me['id']})")
         while not self.stop.wait(1):
             if STOPFILE.exists():
@@ -3348,11 +3377,23 @@ def listen(sid: str, hook: bool = False) -> int:
         if rec['n'] is None:
             unread_for(sid)                              # set the cursor: only what arrives from now on
         while True:
-            if pf.read_text().strip() != str(os.getpid()):
+            try:
+                mine = pf.read_text().strip() == str(os.getpid())
+            except FileNotFoundError:
+                mine = False
+            except OSError:
+                time.sleep(1)
+                continue
+            if not mine:
                 return 0                                 # replaced
             if hook and (not parent or not pid_alive(parent)):
                 return 0                                 # its Claude Code window closed: never outlive it
-            if not session_record(sid)['exposed'] or not config()['enabled']:
+            try:
+                gone = not session_record(sid)['exposed'] or not config()['enabled']
+            except OSError:
+                time.sleep(1)                            # a read failed: that is NOT "removed"; look again
+                continue
+            if gone:
                 print('Dropship: this session is no longer on Dropship; listener stopped. Do not restart it.')
                 return 0
             new = unread_for(sid)
