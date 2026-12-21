@@ -126,7 +126,11 @@ UDP_PORT = int(os.environ['DROPSHIP_UDP']) if 'DROPSHIP_UDP' in os.environ else 
 TCP_PORT = int(os.environ['DROPSHIP_PORT']) if 'DROPSHIP_PORT' in os.environ else 47778   # tests
 BEACON_S, NET_CHECK_S, RELAY_POLL_S, STATE_S = 3.0, 10.0, 5.0, 1.0
 PEER_GONE_S = 30.0                     # no beacon for this long → offline
-MAX_BYTES, MAX_BODY = 16384, 8000
+MAX_BYTES, MAX_BODY = 400_000, 32_000          # one message; the bytes allow for JSON-escaped non-English text
+OLD_MAX_BODY = 8000                            # what a computer that doesn't announce its limit takes (before 0.7.92)
+MAX_PARTS = 20
+HOOK_ROOM = 7600        # Claude Code shows an agent at most 10,000 characters from a hook, its wrapper text included
+TOOL_ROOM = 45_000      # ... and about 50,000 from a tool, so long messages are handed over by dropship_read
 RATE_N, RATE_S, SKEW_S = 30, 60.0, 120.0
 NAME_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,31}$')
 _UNSAFE = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]')
@@ -1152,6 +1156,7 @@ class Courier:
         self.mail = None
         self.mail_why = ''
         self.peer_sessions = {}    # friend id → the session names they advertise
+        self.peer_max = {}         # friend id → the longest message their version takes
         self.pairing = None        # {code, status: waiting|done|failed, detail, at}
         self._tl = threading.local()                    # the pairing code a pairing thread is running
         self.file_threads = {}     # transfer key → friend id, while its thread runs
@@ -2081,6 +2086,7 @@ class Courier:
     def beacon(self):
         while self.home and not self.stop.is_set():
             card = {'dropship': PROTO, 'id': self.me['id'], 'name': self.me['name'], 'port': TCP_PORT,
+                    'max_body': MAX_BODY,
                     'pub': self.me['pub']}
             if self.mail is not None:
                 card['box'] = self.me['box_pub']          # so friends made here keep talking when apart
@@ -2128,6 +2134,7 @@ class Courier:
                     continue
                 name, pid, pub, port = clean(b['name'], 32).lower(), str(b['id'])[:32], str(b['pub']), int(b['port'])
                 box = str(b['box'])[:64] if 'box' in b else ''
+                self.peer_max[pid] = peer_limit(b.get('max_body'))
                 if 'sessions' in b and isinstance(b['sessions'], list):
                     self.peer_sessions[pid] = [x for x in (str(v)[:32] for v in b['sessions'][:20]) if SESSION_RE.match(x)]
             except (ValueError, KeyError, TypeError):
@@ -2245,6 +2252,7 @@ class Courier:
                                             (self.mail.last_seen.items() if self.mail is not None else [])
                                             if k in self.friends}},
                      'pairing': self.pairing, 'sessions_by_id': dict(self.peer_sessions),
+                     'max_body': {self.friends[k]['name']: v for k, v in dict(self.peer_max).items() if k in self.friends},
                      'sessions': {self.friends[k]['name']: v for k, v in self.peer_sessions.items() if k in self.friends}}
             save(STATE, s)
             self.stop.wait(STATE_S)
@@ -2543,9 +2551,47 @@ def approvals_command(verb: str, args: str, typed_in: str) -> str:
     return msg + ' Now approved: ' + ('; '.join(f"{i}. {a['item']}" for i, a in enumerate(items, 1)) or 'none') + '.'
 
 
+def message_limit(to: str) -> int:
+    """The longest single message `to` takes: ours on this computer, else what that computer announced."""
+    machine = resolve_target(to).partition('/')[0]
+    if machine == identity()['name']:
+        return MAX_BODY
+    if machine == 'all':
+        return OLD_MAX_BODY
+    snap = state()
+    return peer_limit((snap['max_body'] if 'max_body' in snap else {}).get(machine))
+
+
+def split_message(text: str, limit: int) -> list:
+    """Numbered parts that each fit `limit`, broken at line breaks where possible. Nothing is dropped."""
+    size, parts = limit - 40, []
+    while text:
+        cut = len(text) if len(text) <= size else text.rfind('\n', size // 2, size) + 1 or size
+        parts.append(text[:cut])
+        text = text[cut:]
+    return [f'(part {i} of {len(parts)})\n{p}' for i, p in enumerate(parts, 1)]
+
+
+def send_whole(to: str, text: str, sid: str = '') -> str:
+    """send(), but a message longer than the other side takes goes in numbered parts instead of being cut."""
+    text = clean(text, len(text))
+    limit = message_limit(to)
+    if len(text) <= limit:
+        return send(to, text, sid)
+    parts = split_message(text, limit)
+    if len(parts) > MAX_PARTS:
+        return (f'Not sent: {len(text):,} characters is over {MAX_PARTS} messages. Save it to a file and send its path, '
+                'or offer the file with dropship_file.')
+    for i, p in enumerate(parts, 1):
+        result = send(to, p, sid)
+        if not result.startswith('sent') and 'queued' not in result:
+            return f'Only {i - 1} of {len(parts)} parts were delivered. Part {i}: {result}'
+    return result + f' in {len(parts)} parts'
+
+
 def long_message_as_file(to: str) -> bool:
     """A long message goes as ONE file only to a mailbox friend; this computer's own sessions, `all` and friends
-    without a mailbox key get an ordinary (truncated) message through send()."""
+    without a mailbox key get ordinary messages, in numbered parts if needed (send_whole)."""
     machine = resolve_target(to).partition('/')[0]
     if machine in ('all', identity()['name']):
         return False
@@ -2874,16 +2920,41 @@ def allowed_for(m: dict, sid: str) -> bool:
     return pol['scope'] is None or sid in pol['scope']
 
 
-def unread_for(session_id: str) -> list:
-    """Messages routed to THIS session (owner) since it last looked. Never other sessions' messages, never held ones."""
+def peer_limit(v) -> int:
+    return max(OLD_MAX_BODY, min(v, MAX_BODY)) if isinstance(v, int) and not isinstance(v, bool) else OLD_MAX_BODY
+
+
+def shown_size(m: dict) -> int:
+    """Characters a message takes up when as_context shows it (each line break is indented by four)."""
+    return len(m['body']) + 4 * m['body'].count('\n') + 160
+
+
+def unread_for(session_id: str, room: int = 0, once: bool = False) -> list:
+    """Messages routed to THIS session (owner) since it last looked. Never other sessions' messages, never held ones.
+    room: how many characters the reader will be shown. Whole messages that fit are returned and marked read; the rest
+    stay UNREAD, and a notice says to call dropship_read (a tool, room=TOOL_ROOM, always gets at least one).
+    once: say that only once per waiting message (the listener, which would otherwise wake the window in a loop)."""
     r = session_record(session_id)
     msgs = inbox()
-    last = r['n']
+    last, sid = r['n'], _sid(session_id)
     r['n'] = msgs[-1]['n'] if msgs else 0
-    save(SESSIONS / f'{_sid(session_id)}.json', r)
+    waiting = []
+    if room and last is not None:
+        mine = [m for m in msgs if m['n'] > last and m['dir'] == 'in' and m.get('owner') == sid and allowed_for(m, sid)]
+        used = 0
+        for i, m in enumerate(mine):
+            used += shown_size(m)
+            if used > room and (i or room < TOOL_ROOM):
+                waiting = mine[i:]
+                r['n'] = m['n'] - 1
+                msgs = [x for x in msgs if x['n'] < m['n']]
+                break
+    told = r['told'] if 'told' in r else 0
+    if waiting:
+        r['told'] = waiting[-1]['n']
+    save(SESSIONS / f'{sid}.json', r)
     if last is None:                      # a new session starts at the end: only what arrives from now on
         return []
-    sid = _sid(session_id)
     from dropship_app import receive
     result = []
     for msg in msgs:
@@ -2896,6 +2967,12 @@ def unread_for(session_id: str) -> list:
                             'it is kept in the inbox. Tell your user.')
             if rendered is not None:
                 result.append(rendered)
+    if waiting and (result or not once or waiting[-1]['n'] > told):
+        w = waiting[0]
+        result.append({'via': 'notice', 'ts': time.time(), 'from': w['from'], 'to': w['to'], 'n': w['n'], 'dir': 'in',
+                       'body': f"{len(waiting)} more message(s) waiting, still unread; the next is {len(w['body']):,} "
+                               f"characters from {addr(w['from'], w['from_s'] if 'from_s' in w else '')}. Call "
+                               f"dropship_read (as_session \"{r['name']}\") now to get it whole."})
     return result
 
 
@@ -3360,7 +3437,7 @@ def listen(sid: str, hook: bool = False) -> int:
         rec['host'], rec['host_app'] = host, 'agy'
         rec['agy_ls'] = {'addr': env['ANTIGRAVITY_LS_ADDRESS'], 'token': env['ANTIGRAVITY_CSRF_TOKEN'], 'host': host}
         save(SESSIONS / f'{_sid(sid)}.json', rec)
-        new = unread_for(sid)
+        new = unread_for(sid, HOOK_ROOM)
         if new:
             print(as_context(new, addr(identity()['name'], rec['name']), rec['name']))
         print('Dropship: this conversation is set up; mail and replies now wake it directly. Nothing keeps running and '
@@ -3396,7 +3473,7 @@ def listen(sid: str, hook: bool = False) -> int:
             if gone:
                 print('Dropship: this session is no longer on Dropship; listener stopped. Do not restart it.')
                 return 0
-            new = unread_for(sid)
+            new = unread_for(sid, HOOK_ROOM, once=True)
             if new:
                 rec = session_record(sid)
                 print(as_context(new, addr(identity()['name'], rec['name']), rec['name']))
@@ -3446,7 +3523,7 @@ def wait_for(sid: str, timeout: float = 0) -> list:
         except FileNotFoundError:
             stamp = (0, 0)
         if stamp != last_stamp:
-            new = unread_for(sid)
+            new = unread_for(sid, TOOL_ROOM)
             if new:
                 return new
             last_stamp = stamp
@@ -3737,7 +3814,7 @@ def hook_prompt(raw: str) -> str:
         return through(approval_note(result))
     if not rec['exposed'] and not rec['borg']:
         return ''                                       # not added: no Dropship mail or notices in this window
-    new = unread_for(sid)
+    new = unread_for(sid, HOOK_ROOM)
     me = identity()['name']
     if rec['borg']:                                     # remembered: after this prompt, go back into the loop
         ctx = (as_context(new, addr(me, rec['name']), rec['name']) + '\n' if new else '') + borg_note(rec, _sid(sid)) + \
@@ -4430,7 +4507,7 @@ def main() -> int:
         rec = session_record(sid) if sid else {'name': ''}
         me = addr(identity()['name'], rec['name']) if sid else ''
         if a[0] == 'wait' and sid and session_record(sid)['borg'] and (len(a) == 1 or a[1] in ('0', '0.0')):
-            new = unread_for(sid)                        # borg listens passively now: answer what's here, never block
+            new = unread_for(sid, TOOL_ROOM)             # borg listens passively now: answer what's here, never block
             print(as_context(new, me, rec['name']) if new else
                   'No new Dropship messages. Borg mode no longer waits here (that blocked your user\'s typing):')
             print(borg_note(session_record(sid), sid))
@@ -4447,7 +4524,7 @@ def main() -> int:
                 print(borg_note(session_record(sid), sid))
             return 0
         if a == ['read'] and sid:
-            msgs = unread_for(sid)                       # this session's unread, marked read (the relay's read_messages)
+            msgs = unread_for(sid, TOOL_ROOM)            # this session's unread, marked read (the relay's read_messages)
             print(as_context(msgs, me, rec['name']) if msgs else 'No new Dropship messages for this session.')
             return 0
         msgs = [m for m in inbox() if m['dir'] == 'in'][-30:]
@@ -4507,7 +4584,7 @@ def main() -> int:
             print('Use dropship_app reply with the ticket in this dedicated app window.')
             return 1
         text = ' '.join(a[2:])
-        if len(text) > MAX_BODY and long_message_as_file(a[1]):   # to a mailbox friend: ONE file, not many parts
+        if len(text) > message_limit(a[1]) and long_message_as_file(a[1]):   # to a mailbox friend: ONE file, not many parts
             problem, _t = file_send_check(a[1], sid)    # every send rule first: nothing is written if refused
             if problem:
                 print(problem)
@@ -4525,7 +4602,7 @@ def main() -> int:
                 result = f'Dropship: {e}'
             print(result)
             return 0
-        result = send(a[1], text, sid)
+        result = send_whole(a[1], text, sid)
         print(result + ('. Call dropship_wait to wait for the answer.' if result.startswith('sent') else ''))
         return 0
     if a and a[0] in ('name', 'nickname', 'clear-nickname') and 'DROPSHIP_MCP_PID' in os.environ:

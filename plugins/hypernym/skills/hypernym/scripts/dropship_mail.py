@@ -84,6 +84,11 @@ class MailboxDeferred(OSError):
 
 
 
+def _max_body() -> int:
+    import dropship
+    return dropship.MAX_BODY
+
+
 class Mail:
     """The mailbox side of the daemon. `c` is the dropship Courier (friends, inbox, logging, locks)."""
 
@@ -211,7 +216,7 @@ class Mail:
             for i in range(start, len(chunks)):
                 env = {'k': kind, 'mid': mid, 'from': self.c.me['id'], 'to': friend['id'], 'ts': time.time(),
                        'i': i, 'n': len(chunks), 'body': chunks[i], 'to_s': to_s, 'from_s': from_s,
-                       'name': self.c.me['name'], 'sessions': self.c.sessions_now(friend['id'])}
+                       'name': self.c.me['name'], 'max_body': _max_body(), 'sessions': self.c.sessions_now(friend['id'])}
                 self.post(topic, 'dsp1.' + b64(box.encrypt(json.dumps(env).encode())))
                 if job is not None:
                     job['next_chunk'] = i + 1
@@ -280,6 +285,9 @@ class Mail:
         self.last_seen[friend['id']] = time.time()
         if 'name' in env:
             self.c.peer_renamed(friend['id'], env['name'])
+        if hasattr(self.c, 'peer_max'):
+            import dropship as _d
+            self.c.peer_max[friend['id']] = _d.peer_limit(env.get('max_body'))
         if isinstance(env.get('sessions'), list):
             self.c.peer_sessions[friend['id']] = [str(x)[:32] for x in env['sessions'][:20]]
         if kind == 'ping':

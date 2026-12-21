@@ -349,7 +349,11 @@ class SendRules(Base):
         with patch.object(d, 'send', lambda to, body, sid='': sent.append((to, len(body))) or 'sent to #x'):
             for to in (f"#{d.identity()['name']}/beta", '#all', '#lan', '#nobody-known'):
                 run_cli('send', to, 'y' * (d.MAX_BODY + 50), env={'DROPSHIP_SESSION': 'alpha-sid'})
-        self.assertEqual([t for t, _ in sent], [f"#{d.identity()['name']}/beta", '#all', '#lan', '#nobody-known'])
+        self.assertEqual(list(dict.fromkeys(t for t, _ in sent)),
+                         [f"#{d.identity()['name']}/beta", '#all', '#lan', '#nobody-known'])
+        for to in {t for t, _ in sent}:                        # whole, in numbered parts: nothing is cut
+            sizes = [n for t, n in sent if t == to]
+            self.assertEqual(sum(n - len(f'(part {i} of {len(sizes)})\n') for i, n in enumerate(sizes, 1)), d.MAX_BODY + 50)
         self.assertFalse(outbox('file-offer'))
 
     def test_long_message_staged_as_utf8(self):

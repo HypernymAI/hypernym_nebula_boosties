@@ -590,7 +590,11 @@ def test_network_file_script_wait(a, b, c, d):
 def test_network_long_message_as_file(a, b, c, d):
     """--network: a message longer than one message is delivered as ONE file plus a one-line notice."""
     sender = a.session('a-files-22', 'Files')
-    text = 'burndown line\n' * 2000                        # ~28 KB
+    text = ('status line\n' * 2300).strip()                 # ~28,000 characters: one ordinary message since 0.7.92
+    out = a.cli('send', '#carol', text, extra_env={'DROPSHIP_SESSION': sender.sid})
+    check(out.startswith('sent') and 'parts' not in out, out)
+    wait(lambda: any(x['body'] == text for x in c.inbox()), 120, 'carol gets all 28,000 characters in one message')
+    text = 'burndown line\n' * 4000                        # ~56 KB: over one message
     out = a.cli('send', '#carol', text, extra_env={'DROPSHIP_SESSION': sender.sid})
     check('long message' in out and 'offered' in out, out)
     wait(lambda: any('[long message' in x['body'] for x in c.inbox()), 120, 'carol gets the long message notice')

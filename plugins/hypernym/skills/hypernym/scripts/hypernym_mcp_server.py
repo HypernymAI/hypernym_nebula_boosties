@@ -169,7 +169,7 @@ TOOLS = [
                     "exact advertised address; never guess a session or fall back to a bare machine. For replies, use "
                     "the incoming sender address. Submission is not an agent acknowledgement. Only send what your user wants sent.",
      'inputSchema': {'type': 'object', 'required': ['to', 'body'], 'properties': {
-         'to': {'type': 'string'}, 'body': {'type': 'string', 'description': 'Up to 8000 characters.'},
+         'to': {'type': 'string'}, 'body': {'type': 'string', 'description': 'Up to 32,000 characters in one message; longer text is sent whole in numbered parts, or as one file to a mailbox friend.'},
          'under': {'type': 'string', 'description': "Restricted friends only (ones your user gave approvals): the approved item this "
                                                    "message is sent under, exactly as listed by dropship_status / friends, or its number."},
          'as_session': {'type': 'string', 'description': "Your own session's name (given in <dropship-messages>), so "
@@ -218,7 +218,7 @@ TOOLS = [
                     "list, accept (id, dest? folder), refuse (id). list/accept/refuse act only on files offered to THIS "
                     "session. Only when your user asks; always ask them before accepting a file (files arrive on their "
                     "own only from friends your user set with the typed command 'hypernym dropship files <friend> auto'; "
-                    "you cannot change that). Long messages (over 8000 characters) to a mailbox friend are sent as a "
+                    "you cannot change that). Long messages (over 32,000 characters) to a mailbox friend are sent as a "
                     "file automatically by dropship_send.",
      'inputSchema': {'type': 'object', 'required': ['action'], 'properties': {
          'action': {'type': 'string', 'enum': ['offer', 'list', 'accept', 'refuse']},
