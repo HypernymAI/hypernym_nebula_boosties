@@ -7,6 +7,7 @@ of ours (settings.json backed up first; never a foreign one; never after `remove
 NO .get().
 """
 import sys
+sys.dont_write_bytecode = True      # a cache file written into Codex's plugin copy voids the user's hook approval
 
 import nebula_statusline
 

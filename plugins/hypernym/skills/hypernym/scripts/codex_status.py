@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+sys.dont_write_bytecode = True      # a cache file written into Codex's plugin copy voids the user's hook approval
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent

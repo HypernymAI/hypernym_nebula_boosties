@@ -25,6 +25,7 @@ GitHub repo, and nothing when HYPERNYM_SESSION_CONTEXT=0. NO .get().
 import json
 import os
 import sys
+sys.dont_write_bytecode = True      # a cache file written into Codex's plugin copy voids the user's hook approval
 import time
 from pathlib import Path
 

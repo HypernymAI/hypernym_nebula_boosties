@@ -1,13 +1,13 @@
 {
   "name": "hypernym",
-  "version": "0.7.92",
+  "version": "0.7.93",
   "description": "Hypernym tools for Claude Code: repo analyze for the current repo: floats, jobs, packages with drift.",
   "author": {
     "name": "Hypernym"
   },
   "homepage": "https://hypernym.ai",
   "license": "UNLICENSED",
-  "hooks": "./hooks/hooks.json",
+  "hooks": "./hooks/codex.json",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json"
 }

@@ -11,6 +11,7 @@ NO .get().
 import json
 import re
 import sys
+sys.dont_write_bytecode = True      # a cache file written into Codex's plugin copy voids the user's hook approval
 import time
 from pathlib import Path
 

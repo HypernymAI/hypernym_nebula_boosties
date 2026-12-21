@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+sys.dont_write_bytecode = True      # a cache file written into Codex's plugin copy voids the user's hook approval
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -24,8 +25,8 @@ def response(event):
     skill = Path(__file__).resolve().parents[1] / 'SKILL.md'
     context = (
         'The user requested a Hypernym PLUGIN UPDATE. Call the hypernym_hot_update tool (no tool: run python3 '
-        + str(Path(__file__).resolve().parent / 'dropship.py') + ' hot-update): it updates every client on this '
-        'computer, Claude Code and Codex, brings open windows onto the new code without restarting them, and restarts '
+        + str(Path(__file__).resolve().parent / 'dropship.py') + ' hot-update): it updates Claude Code on this '
+        'computer (Codex at most weekly, or now with codex=true / --codex if the user asks for it), brings open windows onto the new code without restarting them, and restarts '
         'the courier. Report its output, then continue any task that was in progress. If that is unavailable, read the update workflow in '
         + str(skill) + ' and execute it for the current client using its supported plugin manager. '
         'Inspect the installed source/scope first, preserve local changes and credentials, refresh the marketplace, '

@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+sys.dont_write_bytecode = True      # a cache file written into Codex's plugin copy voids the user's hook approval
 import threading
 import time
 from pathlib import Path
@@ -229,8 +230,10 @@ TOOLS = [
      'description': "Update Hypernym in EVERY client on this computer (Claude Code and Codex, through their own plugin "
                     "managers), bring all open windows onto the new code WITHOUT restarting them, and restart the "
                     "Dropship courier. Use for \"hypernym update\" / \"hypernym hot update\", or before a long task. "
-                    "Then continue whatever you were doing.",
-     'inputSchema': {'type': 'object', 'properties': {}}},
+                    "Then continue whatever you were doing. Codex is updated at most once a week, because each new "
+                    "version makes Codex ask the user to approve the hooks again; set codex=true only when your user asks "
+                    "to update Codex now.",
+     'inputSchema': {'type': 'object', 'properties': {'codex': {'type': 'boolean', 'description': 'Update Codex now too.'}}}},
     {'name': 'dropship_switch',
      'description': "Turn Dropship on or off on this machine (off also stops its background courier).",
      'inputSchema': {'type': 'object', 'required': ['on'], 'properties': {'on': {'type': 'boolean'}}}},
@@ -488,7 +491,7 @@ def call_tool(name: str, arguments: dict) -> tuple:
             args = ['file-list']
         return run_dropship(args, env)
     if name == 'hypernym_hot_update':
-        return run_dropship(['hot-update'], timeout=900)
+        return run_dropship(['hot-update'] + (['--codex'] if arguments.get('codex') is True else []), timeout=900)
     if name == 'dropship_switch':
         return run_dropship(['on' if arguments['on'] else 'off'])
     if name == 'hypernym_status':

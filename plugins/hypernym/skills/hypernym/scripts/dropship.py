@@ -79,6 +79,8 @@ import signal
 import socket
 import subprocess
 import sys
+sys.dont_write_bytecode = True      # a cache file written into Codex's plugin copy voids the user's hook approval
+import tempfile
 import threading
 import time
 import urllib.error
@@ -4052,7 +4054,22 @@ def restore_in_use_copies() -> list:
     return out
 
 
-def hot_update(managers: bool = True) -> str:
+CODEX_EVERY_S = 7 * 86400
+
+
+def in_codex_cache(d: Path) -> bool:
+    return '.codex' in d.parts or ('CODEX_HOME' in os.environ and str(d).startswith(os.environ['CODEX_HOME']))
+
+
+def codex_due(force: bool) -> bool:
+    """Codex approves a plugin's hooks by a fingerprint of EVERY file in it, so each new version stops the hooks until
+    the user approves again, and open Codex windows until they are resumed. So Codex gets a new version once a week, or
+    when the user asks for it; Claude Code gets every release at once."""
+    last = load(HOME / 'codex_update.json', {})
+    return force or time.time() - (last['at'] if isinstance(last, dict) and 'at' in last else 0) > CODEX_EVERY_S
+
+
+def hot_update(managers: bool = True, codex_now: bool = False) -> str:
     lines = []
     before = plugin_caches()                     # Codex's `plugin add` DELETES the old version folder, which open
     if managers:                                 # windows still run from: recreate any that vanish (below)
@@ -4062,7 +4079,15 @@ def hot_update(managers: bool = True) -> str:
             steps += [[claude, 'plugin', 'marketplace', 'update', 'hypernym-nebula-pro'],
                       [claude, 'plugin', 'update', 'hypernym@hypernym-nebula-pro']]
         codex = codex_bin()
-        if codex and any('/.codex/' in str(d) for d in plugin_caches()):
+        has_codex = bool(codex) and any(in_codex_cache(d) for d in before)
+        update_codex = has_codex and codex_due(codex_now)
+        if has_codex and not update_codex:
+            lines.append('Codex keeps the version it has (at most one update a week, because each one makes it ask the user '
+                         'to approve the hooks again). To update it now: hot-update --codex')
+        kept = Path(tempfile.mkdtemp(prefix='hypernym-codex-')) if update_codex else None
+        if update_codex:                         # its old folders go back exactly as they were, not rewritten
+            for i, d in enumerate(x for x in before if in_codex_cache(x)):
+                shutil.copytree(d, kept / str(i))
             steps += [[codex, 'plugin', 'marketplace', 'upgrade', 'hypernym-nebula-pro'],
                       [codex, 'plugin', 'add', 'hypernym@hypernym-nebula-pro']]
         for argv in steps:
@@ -4074,10 +4099,18 @@ def hot_update(managers: bool = True) -> str:
                              + (f' — {last[-1][:140]}' if last else ''))
             except (OSError, subprocess.SubprocessError) as e:
                 lines.append(f'FAILED {Path(argv[0]).name} {" ".join(argv[1:])} — {e}')
+        if update_codex:
+            for i, d in enumerate(x for x in before if in_codex_cache(x)):
+                if not d.exists() and d.parent.exists():
+                    shutil.copytree(kept / str(i), d)
+            shutil.rmtree(kept, ignore_errors=True)
+            save(HOME / 'codex_update.json', {'at': time.time()})
+            lines.append('Codex has the new version. Tell the user: open Codex windows need /quit and codex resume, then '
+                         '/hooks and t to approve once.')
     caches = plugin_caches()
     if not caches:
         return '\n'.join(lines + ['No cached hypernym plugin found.'])
-    newest = max(caches, key=cache_version)
+    newest = max([d for d in caches if not in_codex_cache(d)] or caches, key=cache_version)
     restored = 0
     for d in before:
         if not d.exists() and d.parent.exists():
@@ -4088,7 +4121,7 @@ def hot_update(managers: bool = True) -> str:
         caches = plugin_caches()
     synced = 0
     for d in caches:
-        if d == newest:
+        if d == newest or in_codex_cache(d):     # changing one file there voids the user's approval in Codex
             continue
         changed = False
         # Antigravity's copy has no version folder: its manifests and hook/MCP config ARE its version, so they follow too
@@ -4106,7 +4139,7 @@ def hot_update(managers: bool = True) -> str:
         synced += changed
     newest_v = '.'.join(map(str, cache_version(newest)))
     lines.append(f'newest {newest_v} ({newest}); brought {synced} older cached copies onto it '
-                 f'({len(caches)} copies in all, Claude Code and Codex)')
+                 f'({len(caches)} copies in all; Codex copies are left alone)')
     if running():
         stop_daemon()
     if config()['enabled']:
@@ -4418,8 +4451,8 @@ def main() -> int:
             print(f'Dropship: {e}')
             return 1
         return 0
-    if a in (['hot-update'], ['hot-update', '--sync-only']):
-        print(hot_update(managers=a == ['hot-update']))
+    if a in (['hot-update'], ['hot-update', '--sync-only'], ['hot-update', '--codex']):
+        print(hot_update(managers='--sync-only' not in a, codex_now='--codex' in a))
         return 0
     if len(a) >= 2 and a[0] in ('scope', 'trust', 'block', 'unblock'):
         if a[0] == 'scope':
