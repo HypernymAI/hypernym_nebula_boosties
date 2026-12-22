@@ -206,6 +206,21 @@ class Mail:
             return out
 
     # -- sending
+    def _coupes(self, pid):
+        """Coupé nouns for this friend; a courier without coupé support simply announces none."""
+        fn = getattr(self.c, 'coupes_now', None)
+        try:
+            return fn(pid) if fn else []
+        except Exception:
+            return []
+
+    def _coupe_routes(self, pid):
+        fn = getattr(self.c, 'coupe_routes_now', None)
+        try:
+            return fn(pid) if fn else {}
+        except Exception:
+            return {}
+
     def send(self, friend: dict, body: str, kind: str = 'msg', to_s: str = '', from_s: str = '', job=None) -> None:
         # Keep the same message ID and chunk progress across queued retries.
         with self.send_lock:
@@ -216,7 +231,8 @@ class Mail:
             for i in range(start, len(chunks)):
                 env = {'k': kind, 'mid': mid, 'from': self.c.me['id'], 'to': friend['id'], 'ts': time.time(),
                        'i': i, 'n': len(chunks), 'body': chunks[i], 'to_s': to_s, 'from_s': from_s,
-                       'name': self.c.me['name'], 'max_body': _max_body(), 'sessions': self.c.sessions_now(friend['id'])}
+                       'name': self.c.me['name'], 'max_body': _max_body(), 'sessions': self.c.sessions_now(friend['id']),
+                       'coupes': self._coupes(friend['id']), 'coupe_routes': self._coupe_routes(friend['id'])}
                 self.post(topic, 'dsp1.' + b64(box.encrypt(json.dumps(env).encode())))
                 if job is not None:
                     job['next_chunk'] = i + 1
@@ -233,7 +249,8 @@ class Mail:
                 if self.retry_at() > time.time() or any(storage.OUTBOX.glob('*.json')):
                     continue
                 try:
-                    self.send(f, json.dumps({'sessions': self.c.sessions_now(f['id']), 'name': self.c.me['name']}), 'ping')
+                    self.send(f, json.dumps({'sessions': self.c.sessions_now(f['id']), 'coupes': self._coupes(f['id']),
+                                                        'name': self.c.me['name']}), 'ping')
                 except (OSError, ValueError):
                     pass  # Receiver availability is independent of publishing quotas.
             self.c.stop.wait(60)
@@ -290,6 +307,13 @@ class Mail:
             self.c.peer_max[friend['id']] = _d.peer_limit(env.get('max_body'))
         if isinstance(env.get('sessions'), list):
             self.c.peer_sessions[friend['id']] = [str(x)[:32] for x in env['sessions'][:20]]
+        if isinstance(env.get('coupes'), list) and hasattr(self.c, 'peer_coupes'):
+            import dropship as _d
+            self.c.peer_coupes[friend['id']] = _d.clean_nouns(env['coupes'])
+        if 'coupe_routes' in env and hasattr(self.c, 'peer_coupe_routes'):
+            import dropship as _d
+            self.c.peer_coupe_routes[friend['id']] = {k: v for k, v in _d.clean_routes(env['coupe_routes']).items()
+                                                      if v.startswith(friend['id'] + '/')}
         if kind == 'ping':
             try:
                 presence = json.loads(env['body']) if env['body'] else {}

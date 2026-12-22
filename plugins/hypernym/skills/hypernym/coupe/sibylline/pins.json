@@ -1,0 +1,23 @@
+{
+  "vendor": "sibylline",
+  "title": "Sibylline vendor support (eris yak --vendor)",
+  "package": "@sibylline-labs/eris",
+  "version": "0.4.2",
+  "integrity": "sha512-8O8Ws2XRqqn5HscV6wbpK1ZwQyn/ewta+HP3lMiF8a+3WxbDKJQ/qvkhmSlIwt6/6eazGxw5OCsyIMZ8kR3hfA==",
+  "shasum": "ce8117d7d59cf9913df45fd6dd8d75a3fec1b881",
+  "deps": {"yaml": "2.9.1", "effect": "4.0.6", "@sibylline-labs/hera": "0.2.3", "@modelcontextprotocol/sdk": "1.32.2"},
+  "lockfile": "bun.lock (99 packages, every one sha512-pinned)",
+  "bun": {
+    "version": "1.4.5",
+    "asset": "bun-darwin-aarch64.zip",
+    "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-aarch64.zip",
+    "sha256": "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10"
+  },
+  "upstream": "https://api.sibylline.group",
+  "port": 47431,
+  "systems": ["hypernym-dev-sandbox", "card-foundry", "operator-console", "edge-gateway", "eris"],
+  "tickets": {"issue": true, "suggest": true, "fatal": true, "evidence": false},
+  "codenames": ["modulum", "wick", "snapkv", "mtp", "lightning", "mountain", "hyperjev", "zephyr", "omnifact",
+                "hyperemember", "librarian", "lodestone", "marvel", "mischief", "atlas", "bcb", "nebula", "dropship",
+                "borg", "coupe"]
+}

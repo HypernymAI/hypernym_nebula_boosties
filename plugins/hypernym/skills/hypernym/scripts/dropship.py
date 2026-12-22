@@ -1088,6 +1088,46 @@ def log_talk(sid: str, peer: str, direction: str) -> None:
             f.write(json.dumps({'sid': sid, 'peer': peer, 'peer_id': peer_identity(peer), 'dir': direction, 'ts': time.time()}) + '\n')
 
 
+NOUN_RE = re.compile(r'^[a-z][a-z0-9-]{1,31}$')
+
+
+def clean_nouns(xs) -> list:
+    return sorted({str(x)[:32] for x in list(xs)[:10] if NOUN_RE.match(str(x)[:32])})
+
+
+ROUTE_RE = re.compile(r'^[0-9a-f]{16}/[a-z0-9][a-z0-9._-]{0,31}/[0-9a-f]{24}$')
+
+
+def coupe_routes_now(pid: str = '') -> dict:
+    """{noun: 'machine/session/binding'} for coupés HOSTED here, so own computers reach them by name. Same rule as the
+    nouns. A route locates a window; every row is still checked against the sender's authenticated identity and role."""
+    if pid and friend_policy(pid)['scope'] is not None:
+        return {}
+    try:
+        import dropship_coupe
+        return dropship_coupe.local_routes()
+    except Exception:
+        return {}
+
+
+def clean_routes(x) -> dict:
+    if not isinstance(x, dict):
+        return {}
+    return {str(k)[:32]: str(v)[:80] for k, v in list(x.items())[:10]
+            if NOUN_RE.match(str(k)[:32]) and ROUTE_RE.match(str(v)[:80])}
+
+
+def coupes_now(pid: str = '') -> list:
+    """Coupé nouns this computer holds (e.g. ['eris']). Told to own computers only; same noun = same power, own key."""
+    if pid and friend_policy(pid)['scope'] is not None:
+        return []
+    try:
+        import dropship_coupe
+        return dropship_coupe.local_nouns()
+    except Exception:
+        return []
+
+
 def advertised_sessions() -> list:
     """Names of this machine's REACHABLE sessions (default first, then added ones by last use) — told to friends."""
     rows = sorted(((1 if 'default' in r else 0, r['seen'], r['name']) for r in reachable().values()), reverse=True)
@@ -1159,6 +1199,8 @@ class Courier:
         self.mail_why = ''
         self.peer_sessions = {}    # friend id → the session names they advertise
         self.peer_max = {}         # friend id → the longest message their version takes
+        self.peer_coupes = {}      # friend id → coupé nouns they hold
+        self.peer_coupe_routes = {}  # friend id → {noun: route} for coupés they host
         self.pairing = None        # {code, status: waiting|done|failed, detail, at}
         self._tl = threading.local()                    # the pairing code a pairing thread is running
         self.file_threads = {}     # transfer key → friend id, while its thread runs
@@ -1171,6 +1213,12 @@ class Courier:
     # -- shared with the mailbox (dropship_mail.Mail)
     def sessions_now(self, pid: str = '') -> list:
         return sessions_for(pid) if pid else advertised_sessions()
+
+    def coupes_now(self, pid: str = '') -> list:
+        return coupes_now(pid)
+
+    def coupe_routes_now(self, pid: str = '') -> dict:
+        return coupe_routes_now(pid)
 
     def on_lan(self, pid: str) -> bool:
         with self.lock:
@@ -1687,6 +1735,8 @@ class Courier:
                     log(f'identity check failed: {e!r}')
                 try:
                     restore_in_use_copies()
+                    import dropship_coupe                       # A3: the Conductor of each hosted coupé
+                    dropship_coupe.ensure_all()
                 except (OSError, ValueError) as e:
                     log(f'restore check failed: {e}')
                 for folder in (TRACERS, PAIRINGS):            # tracers a day past expiry, and their pairing jobs
@@ -2096,6 +2146,8 @@ class Courier:
             # scoped, leave the session list out entirely (mailbox pings stay per-friend filtered).
             scoped = any('scope' in f or ('blocked' in f and f['blocked']) for f in load(FRIENDS, {}).values())
             card['sessions'] = [] if scoped else advertised_sessions()
+            card['coupes'] = [] if scoped else coupes_now()
+            card['coupe_routes'] = {} if scoped else coupe_routes_now()
             b = json.dumps(card).encode()
             for dst in (MCAST, '255.255.255.255'):
                 try:
@@ -2139,6 +2191,11 @@ class Courier:
                 self.peer_max[pid] = peer_limit(b.get('max_body'))
                 if 'sessions' in b and isinstance(b['sessions'], list):
                     self.peer_sessions[pid] = [x for x in (str(v)[:32] for v in b['sessions'][:20]) if SESSION_RE.match(x)]
+                if 'coupes' in b and isinstance(b['coupes'], list):
+                    self.peer_coupes[pid] = clean_nouns(b['coupes'])
+                if 'coupe_routes' in b:
+                    self.peer_coupe_routes[pid] = {k: v for k, v in clean_routes(b['coupe_routes']).items()
+                                                   if v.startswith(pid + '/')}     # a machine routes only to itself
             except (ValueError, KeyError, TypeError):
                 continue
             if not NAME_RE.match(name):
@@ -2255,7 +2312,10 @@ class Courier:
                                             if k in self.friends}},
                      'pairing': self.pairing, 'sessions_by_id': dict(self.peer_sessions),
                      'max_body': {self.friends[k]['name']: v for k, v in dict(self.peer_max).items() if k in self.friends},
-                     'sessions': {self.friends[k]['name']: v for k, v in self.peer_sessions.items() if k in self.friends}}
+                     'sessions': {self.friends[k]['name']: v for k, v in self.peer_sessions.items() if k in self.friends},
+                     'coupes': {self.friends[k]['name']: v for k, v in self.peer_coupes.items() if k in self.friends and v},
+                     'coupe_routes': {self.friends[k]['name']: v for k, v in self.peer_coupe_routes.items()
+                                      if k in self.friends and v and own_computer(self.friends[k])}}
             save(STATE, s)
             self.stop.wait(STATE_S)
 
@@ -3660,7 +3720,7 @@ def resolve_target(target: str) -> str:
 
 
 CMD_RE = re.compile(r'^hypernym\s+dropship\s+(add|remove|sessions|awake|borg|scope|trust|block|unblock|friends|approve|'
-                    r'embassy|roam|app|revoke|approvals|sent|name|nickname|clear-nickname|held|release|delete-held|files)(?![\w-])\s*(.*)$',
+                    r'embassy|roam|app|coupe|revoke|approvals|sent|name|nickname|clear-nickname|held|release|delete-held|files)(?![\w-])\s*(.*)$',
                     re.I | re.S)
 HASH_RE = re.compile(r'^#([a-z0-9][a-z0-9._-]{0,31}(?:/[a-z0-9][a-z0-9._-]{0,31})?)\s+(.+)$', re.S | re.I)
 
@@ -3694,6 +3754,36 @@ def hook_prompt(raw: str) -> str:
         results = [approvals_command(CMD_RE.match(ln).group(1).lower(), CMD_RE.match(ln).group(2) or '', me_addr)
                    for ln in lines]
         return through(approval_note('\n'.join(results)))
+    if len(prompt) < 60:
+        try:                                             # a plain yes to the coupé ticket this window just showed
+            import dropship_coupe as coupe
+            said = coupe.typed_yes(_sid(sid), prompt, ev.get('transcript_path') or rec['transcript'])
+        except Exception as e:
+            log(f'coupe yes check failed: {e!r}')
+            said = None
+        if said and said.startswith(coupe.BLOCK):     # the risk, shown to the user, not the agent
+            return json.dumps({'decision': 'block', 'reason': said[len(coupe.BLOCK):]})
+        if said:
+            return through(said)
+        try:
+            import dropship_coupe as coupe
+            ok = coupe.consent_prompt(prompt)
+        except Exception as e:
+            log(f'coupe consent check failed: {e!r}')
+            ok = None
+        if ok:
+            return json.dumps({'decision': 'block', 'reason': ok})
+    eris_cmd = re.match(r'^hypernym\s+eris(?![\w-])\s*(.*)$', prompt.strip(), re.I | re.S)
+    if eris_cmd:                                         # `hypernym eris [...]` = the Sibylline coupé, by its tool's name
+        import dropship_coupe as coupe
+        words = eris_cmd.group(1).split()
+        try:
+            result = coupe.owner(_sid(sid), ['status', 'eris'] if words in ([], ['status']) else words, rec['cwd'])
+        except (ValueError, OSError, KeyError) as e:
+            result = f'Dropship coupé: {e}'
+        if result.startswith(coupe.BLOCK):
+            return json.dumps({'decision': 'block', 'reason': result[len(coupe.BLOCK):]})
+        return through(approval_note(result))
     cmd = CMD_RE.match(prompt.strip())
     if not cmd:
         import dropship_embassy as embassy
@@ -3736,6 +3826,15 @@ def hook_prompt(raw: str) -> str:
             return through(approval_note(result))
         except (ValueError,OSError,KeyError) as e:
             return through(approval_note(str(e)))
+    if cmd and cmd.group(1).lower() == 'coupe':
+        import dropship_coupe as coupe
+        try:
+            result = coupe.owner(_sid(sid), cmd.group(2).split(), rec['cwd'])
+        except (ValueError, OSError, KeyError) as e:
+            result = f'Dropship coupé: {e}'
+        if result.startswith(coupe.BLOCK):              # the exact bytes and digests go to the user, not the agent
+            return json.dumps({'decision': 'block', 'reason': result[len(coupe.BLOCK):]})
+        return through(approval_note(result))
     if cmd and cmd.group(1).lower() == 'app':
         import dropship_app as app
         words = cmd.group(2).split()
@@ -4281,6 +4380,14 @@ def status_text() -> str:
         for n, names in sorted(s['sessions'].items()):
             if names:
                 lines.append(f"#{n} sessions: " + ', '.join(f'#{n}/{x}' for x in names))
+    held = {}
+    for n in coupes_now():
+        held.setdefault(n, []).append('this computer')
+    for n, nouns in sorted((s['coupes'] if 'coupes' in s else {}).items()):
+        for x in nouns:
+            held.setdefault(x, []).append('#' + n)
+    if held:
+        lines.append('Coupés: ' + '; '.join(f"{x} → {', '.join(w)}" for x, w in sorted(held.items())))
     mine = advertised_sessions()
     if mine:
         lines.append(f"Your sessions: " + ', '.join(f"#{identity()['name']}/{x}" for x in mine))
@@ -4323,6 +4430,28 @@ def main() -> int:
             return 0
         except (ValueError, OSError, KeyError) as exc:
             print(str(exc))
+            return 1
+    if a[:1] in (['coupe-send'], ['coupe-deliver'], ['coupe-siding']) and len(a) >= 2:
+        import dropship_coupe as coupe
+        try:
+            if a[0] == 'coupe-send' and len(a) == 3:
+                print(coupe.send(a[1], a[2]))
+            elif a[0] == 'coupe-deliver':
+                print(coupe.deliver(a[1]))
+            else:
+                print(coupe.siding_check(a[1]))
+            return 0
+        except (ValueError, OSError, KeyError) as e:
+            print(f'Dropship coupé: {e}')
+            return 1
+    if a[:1] == ['coupe-guest'] and len(a) in (3, 4):
+        import dropship_coupe as coupe
+        try:
+            sid = calling_session()
+            print(coupe.guest(sid, a[1], a[2], json.loads(a[3]) if len(a) == 4 else {}))
+            return 0
+        except (ValueError, OSError, KeyError) as e:
+            print(f'Dropship coupé: {e}')
             return 1
     if a[:1] == ['app']:
         import dropship_app as app

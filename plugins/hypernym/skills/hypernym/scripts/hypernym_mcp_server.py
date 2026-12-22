@@ -70,6 +70,21 @@ TOOLS = [
          'command':{'type':'string','description':'App ID for share, copied catalog arguments for run, ticket for execute.'},
          'answer':{'type':'string','description':'Public answer for a question reply. Omit for action receipts.'},
          'under':{'type':'string','description':'Existing approved item for this recipient.'}}}},
+    {'name': 'dropship_coupe',
+     'description': ('Use a coupé (a sealed vendor compartment on Dropship) as a guest. Actions: about, manifest, '
+                     'permissions, status, inquiry (question), draft (verb issue|suggest|fatal, system, summary <=200, '
+                     'body <=4000), complain (text: anything that got in your way; the owner sorts it as ours, vendor or other '
+                     'and you are told what was done). Drafting never sends. For a coupé on this computer, draft '
+                     'returns the exact ticket: show it to your user word for word and ask whether to send it. Their plain '
+                     'yes approves exactly that text, this Mac asks for one Touch ID touch, and the receipt comes back by '
+                     'Dropship. Give your user no commands, ids or steps; failures are yours to look into. Never put secrets, emails, IPs or internal hosts '
+                     'in a draft; Customs blocks them.'),
+     'inputSchema': {'type': 'object', 'required': ['action', 'coupe'], 'properties': {
+         'action': {'type': 'string', 'enum': ['about', 'manifest', 'permissions', 'status', 'inquiry', 'draft', 'complain']},
+         'coupe': {'type': 'string', 'description': "The coupé's name, e.g. eris (your own computers find it), or a dsr1- code from its owner."},
+         'verb': {'type': 'string', 'enum': ['issue', 'suggest', 'fatal']},
+         'system': {'type': 'string'}, 'summary': {'type': 'string'}, 'body': {'type': 'string'},
+         'question': {'type': 'string'}, 'draft_id': {'type': 'string'}, 'text': {'type': 'string'}}}},
     {'name': 'dropship_local',
      'description': 'Show this computer identity (action "identity"), or add THIS session to Dropship (action "register") after your user has given it a name with /rename; it checks the name and that the session is listed. Renaming the computer and nicknames are typed by your user only.',
      'inputSchema': {'type': 'object', 'required': ['action'], 'properties': {
@@ -420,6 +435,11 @@ def call_tool(name: str, arguments: dict) -> tuple:
         return run_dropship(args)
     if name == 'dropship_embassy_draft':
         return run_dropship(['embassy-draft', json.dumps(arguments)])
+    if name == 'dropship_coupe':
+        fields = {k: arguments[k] for k in ('verb', 'system', 'summary', 'body', 'question', 'draft_id', 'text')
+                  if k in arguments and arguments[k] not in (None, '')}
+        return run_dropship(['coupe-guest', str(arguments['action']), str(arguments['coupe']), json.dumps(fields)],
+                            {}, timeout=60)
     if name == 'dropship_app':
         action = arguments['action']
         if action not in ('share','run','execute','reply'):

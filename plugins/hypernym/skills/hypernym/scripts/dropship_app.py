@@ -23,6 +23,9 @@ PEER = re.compile(r"([0-9a-f]{16})/([a-z0-9][a-z0-9._-]{0,31})")
 
 
 def app(key):
+    if key == "coupe":
+        import dropship_coupe
+        return dict(title="Dropship coupé", rows=dropship_coupe.rows())
     catalog = json.loads(CATALOG.read_text())
     if key == "embassy":
         rows = {}
@@ -76,6 +79,11 @@ def card(app_id, sid):
     if state["app"] != app_id:
         raise ValueError("This window hosts a different app.")
     route = "/".join((d.identity()["id"], rec["name"], state["binding"]))
+    if app_id == "coupe":
+        code = "dsr1-" + route
+        vendor = state["coupe"]["vendor"]
+        return (f"Coupé {vendor} code: {code}\nGive it to your own agents. They draft with the dropship_coupe tool "
+                f"(action draft, coupe {code}); only you can approve and send.")
     if app_id == "embassy":
         code = "dsr1-" + route
         command = "hypernym dropship roam " + code
@@ -321,6 +329,10 @@ def parse_selection(args):
         raise ValueError(
             "Unknown route, selection or catalog revision. Refresh the page and update Hypernym."
         )
+    if key == "coupe":
+        import dropship_coupe
+        dropship_coupe.check_selection(row["kind"], base)
+        return row
     if row.get("patch"):
         if len(base) != 2 or not HEX.fullmatch(base[0]):
             raise ValueError("A patch needs the current revision and replacement data.")
@@ -365,7 +377,8 @@ def take_selected(sid, args):
 
 def submit(sid, args):
     parse_selection(args)
-    take_selected(sid, args)
+    if args[0] != "coupe":
+        take_selected(sid, args)
     key, route, choice, digest, nonce, *base = args
     pid, session, binding = route.split("/")
     if not d.config()["enabled"] or not sid or not d.session_record(sid)["exposed"]:
@@ -390,6 +403,10 @@ def reply(sid, ticket, answer=""):
             raise ValueError("No such request in this window.")
         if "embassy" in cfg and not granted(db,r["peer"],"access"):
             raise ValueError("Embassy access revoked.")
+        if cfg["app"] == "coupe":
+            import dropship_coupe
+            if r["state"] != "denied" and "access" not in dropship_coupe.caps(dropship_coupe.role(db, r["peer"])):
+                raise ValueError("Coupé access revoked.")
         row = app(cfg["app"])["rows"][r["selection"]]
         pid, session = r["peer"].split("/")
         name = d.identity()["name"] if pid == d.identity()["id"] else d.friend_names().get(pid)
@@ -450,6 +467,10 @@ def receive(sid, message):
         except (ValueError, KeyError) as e:
             log(db, "refused", peer, detail=str(e))
             return None
+        if cfg["app"] == "coupe":
+            import dropship_coupe
+            got = dropship_coupe.receive(sid, cfg, db, peer, choice, row, nonce, base)
+            return dict(message, body=got[0], app_ticket=got[1]) if got else None
         if "embassy" in cfg and not granted(db,peer,"access"):
             notice = expected_arrival(db, cfg, sid, peer, job_text(base[0]) if base else "") if row["kind"] == "permissions" and cfg["embassy"].get("expected") else None
             if not granted(db,peer,"access"):
@@ -515,7 +536,12 @@ def operation_lock(sid):
 
 
 def execute(sid, ticket):
-    settings(sid)
+    if settings(sid)["app"] == "coupe":
+        import dropship_coupe
+        if not REQUEST.fullmatch(ticket):
+            raise ValueError("Invalid request ticket.")
+        with operation_lock(sid):
+            return dropship_coupe.execute(sid, ticket)
     with operation_lock(sid):
         return _execute(sid, ticket)
 
