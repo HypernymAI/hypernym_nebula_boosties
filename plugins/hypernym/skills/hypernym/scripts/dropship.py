@@ -809,6 +809,39 @@ def agy_title(sid: str, transcript: str) -> str:
     return clean(re.sub(r'\\(.)', r'\1', m.group(1)), 80) if m else ''
 
 
+NAMES = HOME / 'names.json'           # {session name: the session that owns it (the one the user last added)}
+
+
+def owned_name(name: str, sid: str) -> str:
+    """Two open windows can carry the same /rename title. The one the user last ADDED to Dropship owns the plain name;
+    another live window with that title is told apart by a short suffix, never refused and never asked to rename."""
+    holder = load(NAMES, {}).get(name)
+    if not holder or holder == _sid(sid):
+        return name
+    h = session_record(holder)
+    if not (h['exposed'] and h['pid'] and pid_alive(h['pid']) and slug(h['title'], holder) == name):
+        return name                                      # the owner closed or renamed away: the name is free again
+    return f"{name[:27]}-{_sid(sid)[:4].lower()}"
+
+
+def claim_name(sid: str) -> list:
+    """`register` (the user adding this window): it owns its name now; any other window holding it moves aside."""
+    r = session_record(sid)
+    name = slug(r['title'], sid)
+    names = load(NAMES, {})
+    names[name] = _sid(sid)
+    save(NAMES, names)
+    moved = []
+    for k, x in all_sessions().items():
+        if k != _sid(sid) and x.get('name') == name:
+            x['name'] = f"{name[:27]}-{k[:4].lower()}"
+            save(SESSIONS / f'{k}.json', x)
+            moved.append(x['name'])
+    r['name'] = name
+    save(SESSIONS / f'{_sid(sid)}.json', r)
+    return moved
+
+
 def register(sid: str, transcript: str, cwd: str) -> dict:
     """Refresh this session's record: its /rename name (read incrementally from the transcript), cwd, last use."""
     r = session_record(sid)
@@ -831,7 +864,7 @@ def register(sid: str, transcript: str, cwd: str) -> dict:
     title = codex_title(sid, r['transcript']) or agy_title(sid, r['transcript'])
     if title:
         r['title'] = title
-    r['name'], r['cwd'], r['seen'] = slug(r['title'], sid), cwd or r['cwd'], time.time()   # title kept across calls
+    r['name'], r['cwd'], r['seen'] = owned_name(slug(r['title'], sid), sid), cwd or r['cwd'], time.time()
     term = terminal_of_session()
     if term['tty']:
         r['pid'], r['tty'], r['app'] = term['pid'], term['tty'], term['app'] or r['app']
@@ -3720,7 +3753,7 @@ def resolve_target(target: str) -> str:
 
 
 CMD_RE = re.compile(r'^hypernym\s+dropship\s+(add|remove|sessions|awake|borg|scope|trust|block|unblock|friends|approve|'
-                    r'embassy|roam|app|coupe|revoke|approvals|sent|name|nickname|clear-nickname|held|release|delete-held|files)(?![\w-])\s*(.*)$',
+                    r'embassy|roam|app|coupe|identity|revoke|approvals|sent|name|nickname|clear-nickname|held|release|delete-held|files)(?![\w-])\s*(.*)$',
                     re.I | re.S)
 HASH_RE = re.compile(r'^#([a-z0-9][a-z0-9._-]{0,31}(?:/[a-z0-9][a-z0-9._-]{0,31})?)\s+(.+)$', re.S | re.I)
 
@@ -3826,6 +3859,19 @@ def hook_prompt(raw: str) -> str:
             return through(approval_note(result))
         except (ValueError,OSError,KeyError) as e:
             return through(approval_note(str(e)))
+    if cmd and cmd.group(1).lower() == 'identity':
+        words = cmd.group(2).split()
+        if len(words) == 2 and words[0].lower() == 'takeover':
+            want = words[1].lstrip('#').split('/')[-1].lower()
+            if want != slug(rec['title'], sid):
+                return through(approval_note(f'Dropship: this window is titled "{rec["title"] or "(no title)"}", which is '
+                                             f'#{identity()["name"]}/{slug(rec["title"], sid)}, not {want}. Nothing changed.'))
+            moved = claim_name(sid)
+            set_exposed(sid, True)
+            return through(approval_note(f'Dropship: this window is now #{identity()["name"]}/{want} and gets its mail.' +
+                                         (f" The other window keeps working as {', '.join('#' + identity()['name'] + '/' + m for m in moved)}."
+                                          if moved else '')))
+        return through(approval_note('Dropship: use  hypernym dropship identity takeover NAME'))
     if cmd and cmd.group(1).lower() == 'coupe':
         import dropship_coupe as coupe
         try:
@@ -4647,16 +4693,24 @@ def main() -> int:
             print('Dropship: this session has no name yet. Ask your user to /rename it to a clear name (for example '
                   '/rename billing-api), then to tell you when it is done, and call register again.')
             return 1
-        clash = [k for k, x in all_sessions().items() if k != sid and x['exposed'] and x['name'] == r['name']
+        other = [(k, x) for k, x in all_sessions().items() if k != _sid(sid) and x['exposed'] and x['name'] == r['name']
                  and x['pid'] and pid_alive(x['pid'])]
-        if clash:
-            print(f'Dropship: another open window already uses #{me}/{r["name"]}. Ask your user to /rename this one '
-                  'to a different name, then call register again.')
+        if other:
+            k, x = other[0]
+            print(f'Dropship: another open window already holds #{me}/{r["name"]} (session {k[:8]}, in {x.get("cwd") or "?"}, '
+                  f'last used {time.strftime("%b %d %H:%M", time.localtime(x.get("seen", 0)))}). Never ask your user to rename this '
+                  f'window. Ask them, in one line, whether THIS window should take the name over. Only if they want it, '
+                  f'they type: hypernym dropship identity takeover {r["name"]}   (the other window keeps working as '
+                  f'#{me}/{r["name"][:27]}-{k[:4].lower()}).')
             return 1
+        moved = claim_name(sid)
         set_exposed(sid, True)
+        r = session_record(sid)
         listed = r['name'] in advertised_sessions()
         print(f'Dropship: registered. This session is #{me}/{r["name"]}' +
-              (' and appears in "dropship sessions".' if listed else '; it is not listed yet — run status again.'))
+              (' and appears in "dropship sessions".' if listed else '; it is not listed yet — run status again.') +
+              (f" Another open window had the same name; it is now {', '.join('#' + me + '/' + m for m in moved)}."
+               if moved else ''))
         return 0 if listed else 1
     if a == ['read', '--all'] and 'DROPSHIP_MCP_PID' in os.environ:
         print('Dropship: reading every session\'s mail is not available to agents. Use dropship_read for this session.')
