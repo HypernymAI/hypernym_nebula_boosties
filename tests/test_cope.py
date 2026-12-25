@@ -128,52 +128,76 @@ class Relay(unittest.TestCase):
         self.assertIn('## MUST READ', ctx)
         self.assertIn('2026_12_24_relay.md', ctx)
         self.assertNotIn('decision', out)
-        self.assertIn('and stop: no other work', ctx)
+        self.assertIn('Then stop: no other work', ctx)
+        self.assertNotIn('/compact', ctx)
+        self.assertNotIn('/compact', out['systemMessage'])
         self.assertEqual(self.hook('prompt', prompt='x', hook_event_name='UserPromptSubmit'), '')
 
-    def test_round_trip_both_blocks_and_carry_in_tokens(self):
+    def wdir(self, sid=None):
+        return self.proj.resolve() / '.hypernym' / 'cope' / (sid or self.sid)
+
+    def test_round_trip_per_window_and_carry_in_tokens(self):
         self.say('hypernym cope on')
         recs = [user('<system-reminder>noise</system-reminder>start')]
         for i in range(3000):
             recs += [user(f'ask {i}'), asst(f'answer {i}', 900000 + i, tool=f'echo {i}'),
                      result('\n'.join(f'out {i}.{j}' for j in range(20)))]
         self.write(recs)
-        self.hook('prompt', prompt='x', hook_event_name='UserPromptSubmit')              # limit fires
-        (self.proj / '.hypernym' / 'cope').mkdir(parents=True, exist_ok=True)
-        (self.proj / '.hypernym' / 'cope' / 'handoff.md').write_text(
+        out = json.loads(self.hook('prompt', prompt='x', hook_event_name='UserPromptSubmit'))   # limit fires
+        self.assertIn(str(self.wdir() / 'handoff.md'), out['hookSpecificOutput']['additionalContext'])
+        self.wdir().mkdir(parents=True, exist_ok=True)
+        (self.wdir() / 'handoff.md').write_text(
             '## MUST READ\n- CLAUDE.md\n## LOG\n__production_steps/2026_12_24_relay.md\n')
         out = self.hook('precompact', trigger='manual', hook_event_name='PreCompact')
         self.assertIn(cope.COMPACT_MESSAGE, out)
-        snap = self.proj / '.hypernym' / 'cope' / 'snapshot.md'
+        snap = self.wdir() / 'snapshot.md'
         text = snap.read_text()
         self.assertLessEqual(len(text), 4000 * 4 + 600)                                 # ~4k tokens + header
         self.assertIn('answer 2999', text)
         self.assertNotIn('noise', text)
         self.assertEqual(snap.stat().st_mode & 0o777, 0o600)
-        loc = self.local()
-        self.assertTrue(loc.startswith('# mine\n\n' + AUTOLOAD))                       # theirs exactly as it was
-        self.assertIn('@.hypernym/cope/snapshot.md', loc)
-        self.assertIn('@.hypernym/cope/handoff.md', loc)
+        self.assertEqual(self.local(), '# mine\n\n' + AUTOLOAD)                          # CLAUDE.local.md never touched
         self.assertIn('.hypernym/', (self.proj / '.git' / 'info' / 'exclude').read_text())
         self.write([BOUNDARY, user('summary', isCompactSummary=True)], 'a')
         self.assertEqual(self.hook('prompt', prompt='hi', hook_event_name='UserPromptSubmit'), '')   # no stale alarm
         out = json.loads(self.hook('start', source='compact', hook_event_name='SessionStart'))
         ctx = out['hookSpecificOutput']['additionalContext']
         self.assertLess(len(ctx), 6000)
+        self.assertIn(f"read ```{snap} (Read it in full, one call:", ctx)
+        self.assertIn(f"then Read {self.wdir() / 'handoff.md'} in full)```", ctx)
         self.assertIn("then chill, and tell me what we're refining here today", ctx)
         self.assertIn("the documentation's first 400 and last 400 lines nonoptional", ctx)
-        self.assertIn('snapshot.md', ctx)
         self.assertIn('(1000 lines): lines 1–400 (offset 1, limit 400) AND lines 601–1000 (offset 601, limit 400)', ctx)
-        self.assertNotIn('did not happen', ctx)
-        self.assertTrue(ctx.rstrip().endswith("until the pilot answers what we're refining."))   # hard stop, nothing open-ended
-        self.assertNotIn('plus anything else', ctx)                                          # danced before compacting
+        self.assertNotIn('did not happen', ctx)                                          # danced before compacting
+        self.assertTrue(ctx.rstrip().endswith("until the pilot answers what we're refining."))   # hard stop
+        self.assertNotIn('plus anything else', ctx)
+        self.assertNotIn('/compact', ctx)
         self.assertIn('of 4k tokens', out['systemMessage'])
-        self.hook('stop', hook_event_name='Stop')
-        self.assertIn('hypernym:cope begin', self.local())                              # no reply yet: kept
         self.write([user('go'), asst('done', 40000)], 'a')
         self.hook('stop', hook_event_name='Stop')
-        self.assertEqual(self.local(), '# mine\n\n' + AUTOLOAD)                          # ours gone, theirs intact
-        self.assertEqual(self.hook('start', source='compact', hook_event_name='SessionStart'), '')
+        self.assertEqual(self.hook('start', source='compact', hook_event_name='SessionStart'), '')   # consumed
+        self.assertEqual(self.local(), '# mine\n\n' + AUTOLOAD)
+
+    def test_two_windows_in_one_project_never_mix(self):
+        self.say('hypernym cope on')
+        a, b = self.tp, self.d / 'b.jsonl'
+        self.write([user('window A secret'), asst('a', 1000)])
+        b.write_text(json.dumps(user('window B secret')) + '\n' + json.dumps(asst('b', 1000)) + '\n')
+        self.hook('precompact', trigger='manual', hook_event_name='PreCompact')
+        self.tp = b
+        self.hook('precompact', trigger='manual', hook_event_name='PreCompact', session_id='B')
+        self.assertIn('window A secret', (self.wdir() / 'snapshot.md').read_text())
+        self.assertNotIn('window B', (self.wdir() / 'snapshot.md').read_text())
+        self.assertIn('window B secret', (self.wdir('B') / 'snapshot.md').read_text())
+        for src in ('startup', 'clear', 'resume'):                                        # other windows: nothing
+            self.assertEqual(self.hook('start', source=src, hook_event_name='SessionStart', session_id='C'), '')
+        self.assertEqual(self.hook('start', source='compact', hook_event_name='SessionStart', session_id='C'), '')
+        ctx = json.loads(self.hook('start', source='compact', hook_event_name='SessionStart', session_id='B'))
+        self.assertIn(str(self.wdir('B') / 'snapshot.md'), ctx['hookSpecificOutput']['additionalContext'])
+        self.assertNotIn(str(self.wdir() / 'snapshot.md'), ctx['hookSpecificOutput']['additionalContext'])
+        self.tp = a
+        self.assertIn(str(self.wdir() / 'snapshot.md'), self.hook('start', source='compact', hook_event_name='SessionStart'))
+        self.assertEqual(self.local(), '# mine\n\n' + AUTOLOAD)
 
     def test_ran_out_without_dance_restart_dances(self):
         self.say('hypernym cope on')
@@ -183,15 +207,6 @@ class Relay(unittest.TestCase):
         ctx = json.loads(self.hook('start', source='compact', hook_event_name='SessionStart'))['hookSpecificOutput']['additionalContext']
         self.assertIn('did not happen before this compaction', ctx)
         self.assertIn('Compact Dance', ctx)
-
-    def test_fresh_startup_removes_block_resume_keeps_it(self):
-        self.say('hypernym cope on')
-        self.write([user('hi'), asst('a', 1000)])
-        self.hook('precompact', trigger='auto', hook_event_name='PreCompact')
-        self.hook('start', source='resume', hook_event_name='SessionStart')
-        self.assertIn('hypernym:cope begin', self.local())
-        self.hook('start', source='startup', hook_event_name='SessionStart', session_id='other')
-        self.assertEqual(self.local(), '# mine\n\n' + AUTOLOAD)
 
     def test_codex_and_kill_switch_are_silent(self):
         self.say('hypernym cope on')

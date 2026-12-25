@@ -3,20 +3,19 @@
 Cope (Claude Code only): carry the end of a long conversation across a compaction, and run the pilot's own
 compact message at the limit and her initiation message on the restart.
 
-  limit (default 900,000 tokens)   → the pilot's COMPACT MESSAGE (the compact dance), once; Claude writes
-                                     <project>/.hypernym/cope/handoff.md (MUST READ + LOG) and asks for /compact
+  limit (default 900,000 tokens)   → the pilot's COMPACT MESSAGE (the compact dance), once; Claude writes this
+                                     window's handoff.md (MUST READ + LOG), then stops
   warn range (limit-50k → limit)   → her exhaustion statement, once (10% below a limit under 500k)
-  PreCompact (manual | auto)       → the last `carry` tokens of the conversation → <project>/.hypernym/cope/snapshot.md,
-                                     imported by a marked block in CLAUDE.local.md; the compact message also goes to
-                                     the summary
-  SessionStart(compact)            → her INITIATION MESSAGE with {context} = that snapshot, plus the exact head/tail
-                                     reads of every must-read doc; the dance too when it did not happen before
-  Stop after the first reply       → the CLAUDE.local.md block is removed (a fresh window never gets it)
+  PreCompact (manual | auto)       → the last `carry` tokens of the conversation → this window's snapshot.md; the
+                                     compact message also goes to the summary
+  SessionStart(compact)            → her INITIATION MESSAGE with {context} = that snapshot (Read in full), plus the
+                                     exact head/tail reads of every must-read doc; the dance too when it did not happen
+  Stop after the first reply       → the relay is marked consumed
 
-WHY CLAUDE.local.md: Claude Code shows an agent at most 10,000 characters per hook output field (the rest becomes a
-2k preview). An @-import in CLAUDE.local.md is expanded IN FULL and re-injected after a compaction (hypernym.py
-install_autoload relies on the same thing). Only OUR marked block is ever touched; the hypernym:autoload block and
-every other line stay as they were (read-modify-write, atomic replace).
+PER WINDOW: the pilot runs many windows in one project, so every file is per session —
+<project>/.hypernym/cope/<session_id>/{snapshot,handoff}.md — and nothing is shared (no CLAUDE.local.md, no project-wide
+block): one window's conversation never reaches another. The carried tail is a file the agent Reads (her message says
+"read ```{context}```"); ~4k tokens is one Read.
 
 Typed commands (UserPromptSubmit, pass-through, never a block):
   hypernym cope on | off | status | limit 900k | warn 850k | carry 4k | read 400 | read 400/1200 | statement <text>
@@ -40,8 +39,6 @@ ERRORS = HOME / 'errors.log'
 PROJECT_REL = Path('.hypernym') / 'cope'
 SNAPSHOT = 'snapshot.md'
 HANDOFF = 'handoff.md'
-BEGIN = '<!-- hypernym:cope begin -->'
-END = '<!-- hypernym:cope end -->'
 CHARS_PER_TOKEN = 4                 # the carry is set in tokens; the cut is made at ~4 characters per token
 MAX_CONTEXT = 6000                  # hook text stays well under Claude Code's 10,000-character field cap
 TOKEN_TAIL = 262144
@@ -343,55 +340,13 @@ def carry_tail(path: Path, carry_tokens: int) -> list:
     return keep
 
 
-# ------------------------------------------------------------------------------------------------------- CLAUDE.local.md
-def cope_dir(root: Path) -> Path:
-    return root / PROJECT_REL
+# ------------------------------------------------------------------------------------------------------- per-window files
+def safe_sid(sid: str) -> str:
+    return re.sub(r'[^A-Za-z0-9_.-]', '_', sid) or 'unknown'
 
 
-def block(root: Path) -> str:
-    rel = PROJECT_REL.as_posix()
-    lines = [BEGIN, '# Cope (local; only for the restart right after a compaction)', '',
-             "Below: the end of the conversation from before the compaction, then the previous context's handoff. "
-             "The session-start note says what to do with them.", '', f'@{rel}/{SNAPSHOT}']
-    if (cope_dir(root) / HANDOFF).exists():
-        lines.append(f'@{rel}/{HANDOFF}')
-    lines.append(END)
-    return '\n'.join(lines) + '\n'
-
-
-def install_block(root: Path) -> None:
-    local = root / 'CLAUDE.local.md'
-    text = local.read_text() if local.exists() else ''
-    if BEGIN in text and END in text:
-        text = text.split(BEGIN, 1)[0] + block(root) + text.split(END, 1)[1].lstrip('\n')
-    else:
-        if text and not text.endswith('\n'):
-            text += '\n'
-        text += ('\n' if text else '') + block(root)
-    write_atomic(local, text, 0o644)
-    git_exclude(root)
-
-
-def remove_block(root: Path) -> bool:
-    local = root / 'CLAUDE.local.md'
-    if not local.exists():
-        return False
-    text = local.read_text()
-    if BEGIN not in text or END not in text:
-        return False
-    before = text.split(BEGIN, 1)[0].rstrip('\n')
-    after = text.split(END, 1)[1].lstrip('\n')
-    text = (before + '\n\n' + after) if before and after else (before + after)
-    if text.strip():
-        write_atomic(local, text.rstrip('\n') + '\n', 0o644)
-    else:
-        local.unlink()
-    return True
-
-
-def block_installed(root: Path) -> bool:
-    local = root / 'CLAUDE.local.md'
-    return local.exists() and BEGIN in local.read_text()
+def cope_dir(root: Path, sid: str) -> Path:
+    return root / PROJECT_REL / safe_sid(sid)
 
 
 def git_exclude(root: Path) -> None:
@@ -403,7 +358,7 @@ def git_exclude(root: Path) -> None:
     ex = ex if ex.is_absolute() else root / ex
     ex.parent.mkdir(parents=True, exist_ok=True)
     have = ex.read_text().splitlines() if ex.exists() else []
-    add = [e for e in ('CLAUDE.local.md', '.hypernym/') if e not in have]
+    add = [e for e in ('.hypernym/',) if e not in have]
     if add:
         with open(ex, 'a') as f:
             if have and not ex.read_text().endswith('\n'):
@@ -412,8 +367,8 @@ def git_exclude(root: Path) -> None:
 
 
 # ------------------------------------------------------------------------------------------------------- docs + text
-def handoff_sections(root: Path) -> dict:
-    f = cope_dir(root) / HANDOFF
+def handoff_sections(root: Path, sid: str) -> dict:
+    f = cope_dir(root, sid) / HANDOFF
     out = {'MUST READ': [], 'LOG': []}
     if not f.exists():
         return out
@@ -469,21 +424,20 @@ def kfmt(n: int) -> str:
     return f"{n / 1000:g}k" if n >= 1000 and n % 100 == 0 else f"{n:,}"
 
 
-def threshold_text(root: Path, cfg: dict, tokens: int) -> str:
+def threshold_text(root: Path, sid: str, cfg: dict, tokens: int) -> str:
     log = newest_log(root)
     return (f"COPE — the context is at {tokens:,} tokens (limit {cfg['limit']:,}). Finish the sentence you "
             "are on, then stop the current work. Do the pilot's compact message now, non-optional, out loud in your reply in full:\n\n"
             + cfg['compact_message'] + "\n\n"
-            f"Also write {cope_dir(root) / HANDOFF} (create the folder if needed) with exactly these sections:\n"
+            f"Also write {cope_dir(root, sid) / HANDOFF} (create the folder if needed) with exactly these sections:\n"
             "## MUST READ\n<one absolute path per line: every document and production-steps log a successor must read "
             "to finish this work>\n## LOG\n<the absolute path of the log that already exists for this work"
             + (f" — likely {log}" if log is not None else "") + ">\n"
-            "Then tell the pilot in one line to run /compact, and stop: no other work, no tool calls, nothing else "
-            "until the pilot has compacted.")
+            "Then stop: no other work and no tool calls until the pilot writes again.")
 
 
-def initiation_text(root: Path, cfg: dict, armed: dict, danced: bool) -> str:
-    hs = handoff_sections(root)
+def initiation_text(root: Path, sid: str, cfg: dict, armed: dict, danced: bool) -> str:
+    hs = handoff_sections(root, sid)
     seen, docs = set(), []
     for p in hs['MUST READ'] + cfg['docs']:
         path = resolve(root, p)
@@ -495,9 +449,10 @@ def initiation_text(root: Path, cfg: dict, armed: dict, danced: bool) -> str:
         docs.append(log)
     orders = [read_order(d, cfg['read_head'], cfg['read_tail']) for d in docs if d.is_file()]
     missing = [str(d) for d in docs if not d.is_file()]
-    context = (f"{armed['snapshot']} — the last {armed['lines']} lines (~{armed['tokens_carried']:,} tokens) of the "
-               "conversation before this compaction, already in your context through the CLAUDE.local.md cope "
-               "block; if it is not, Read that file in full first")
+    handoff = cope_dir(root, sid) / HANDOFF
+    context = (f"{armed['snapshot']} (Read it in full, one call: the last {armed['lines']} lines, "
+               f"~{armed['tokens_carried']:,} tokens, of this window's conversation before the compaction"
+               + (f"; then Read {handoff} in full" if handoff.exists() else "") + ")")
     parts = ["COPE — the pilot's initiation message, NON-OPTIONAL, before anything else:", '',
              fill(cfg['initiation_message'], context=context, head=cfg['read_head'], tail=cfg['read_tail']), '']
     if orders:
@@ -638,8 +593,8 @@ def watch(ev: dict, event_name: str) -> None:
         emit(event_name, fill(cfg['exhaustion_statement'], tokens=f"{tokens:,}", limit=f"{cfg['limit']:,}"),
              f"Cope: {kfmt(tokens // 1000 * 1000)} tokens — getting near the {kfmt(cfg['limit'])} limit.")
     else:
-        emit(event_name, threshold_text(root, cfg, tokens),
-             f"Cope: {kfmt(tokens // 1000 * 1000)} tokens — compact dance requested; run /compact after it.")
+        emit(event_name, threshold_text(root, ev['session_id'], cfg, tokens),
+             f"Cope: {kfmt(tokens // 1000 * 1000)} tokens — compact dance requested.")
 
 
 def on_precompact(ev: dict) -> None:
@@ -656,13 +611,15 @@ def on_precompact(ev: dict) -> None:
             f"session {ev['session_id']} · compacted {time.strftime('%Y-%m-%d %H:%M')} ({trigger}) · context was "
             f"{tokens if tokens is not None else '?'} tokens · {root}",
             "(rendered: user/Claude text, one line per tool call, first lines of each tool result)", '']
-    snap = cope_dir(root) / SNAPSHOT
-    private_dir(cope_dir(root))
+    d = cope_dir(root, ev['session_id'])
+    private_dir(root / PROJECT_REL)
+    private_dir(d)
+    snap = d / SNAPSHOT
     write_atomic(snap, '\n'.join(head + lines) + '\n')
-    install_block(root)
+    git_exclude(root)
     st = read_session(ev['session_id'])
     danced = 'limit' in st['fired']
-    handoff = cope_dir(root) / HANDOFF
+    handoff = d / HANDOFF
     if danced and handoff.exists():
         danced = handoff.stat().st_mtime >= st['fired']['limit']
     st.update({'fired': {}, 'consumed': False,
@@ -677,35 +634,27 @@ def on_precompact(ev: dict) -> None:
 
 
 def on_start(ev: dict) -> None:
+    """Only this window's own state is ever read; nothing outside it is touched."""
+    if ('source' not in ev or ev['source'] != 'compact') or not session_file(ev['session_id']).exists():
+        return
     cfg = load()
-    root = project_root(ev['cwd'])
-    source = ev['source'] if 'source' in ev else ''
     st = read_session(ev['session_id'])
-    pending = cfg['enabled'] and st['armed'] is not None and not st['consumed']
-    if source == 'resume' and pending:
-        if not block_installed(root):
-            install_block(root)
-        return
-    if source != 'compact':
-        if block_installed(root):
-            remove_block(root)
-        return
-    if not pending:
+    if not cfg['enabled'] or st['armed'] is None or st['consumed']:
         return
     armed = st['armed']
-    if not block_installed(root):
-        install_block(root)
-    emit('SessionStart', initiation_text(root, cfg, armed, armed['danced']),
-         f"Cope: the last {armed['lines']} lines (~{armed['tokens_carried']:,} of {kfmt(armed['carry'])} tokens) are back in context; "
-         "initiation message sent.")
+    root = Path(armed['root'])
+    emit('SessionStart', initiation_text(root, ev['session_id'], cfg, armed, armed['danced']),
+         f"Cope: the last {armed['lines']} lines (~{armed['tokens_carried']:,} of {kfmt(armed['carry'])} tokens) are "
+         "waiting for this window; initiation message sent.")
 
 
 def on_stop(ev: dict) -> None:
+    if not session_file(ev['session_id']).exists():
+        return
     st = read_session(ev['session_id'])
     if st['armed'] is None or st['consumed']:
         return
     if not replied_since_compact(Path(ev['transcript_path'])):
         return
-    remove_block(Path(st['armed']['root']))
     st['consumed'] = True
     write_session(ev['session_id'], st)
