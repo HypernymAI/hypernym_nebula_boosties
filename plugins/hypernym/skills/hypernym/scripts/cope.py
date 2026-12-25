@@ -804,7 +804,8 @@ def on_stop(ev: dict) -> None:
         return
     _stale_arm(ev['session_id'])
     st = read_session(ev['session_id'])
-    if 'limit' in st['fired'] and 'forced' not in st['fired'] and window_on(ev['session_id']):
+    if 'limit' in st['fired'] and not st.get('compact_armed') and 'nudged' not in st['fired'] \
+            and window_on(ev['session_id']):
         root = project_root(ev['cwd'])
         handoff = cope_dir(root, ev['session_id']) / HANDOFF
         fresh = (handoff.exists() and handoff.stat().st_mtime >= st['fired']['limit']) or \
@@ -819,7 +820,7 @@ def on_stop(ev: dict) -> None:
                 print(json.dumps({'decision': 'block', 'reason': "Continue exactly the work you were doing before the "
                                   "compact dance. Nothing new, and don't mention compaction."}))
             return
-        if not fresh:
+        if not fresh and 'forced' not in st['fired']:
             st['fired']['forced'] = time.time()
             write_session(ev['session_id'], st)
             tokens = context_tokens(Path(ev['transcript_path']))

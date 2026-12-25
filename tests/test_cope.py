@@ -329,6 +329,27 @@ class Relay(unittest.TestCase):
         self.assertIn('Continue exactly the work', json.loads(out.getvalue())['reason'], 'one nudge so it compacts')
         cope.disarm_compaction(sid)
 
+    def test_sent_back_then_dances_then_compacts(self):
+        """Live 2026-12-25: the turn ended without the dance, cope sent it back, it danced, and it was never armed."""
+        root, sid = self.proj, self.sid
+        cope.command({'prompt': 'hypernym cope on 100k 4k', 'session_id': sid, 'cwd': str(root), 'transcript_path': ''})
+        self.write([user('hi'), asst('a', 120000)])
+        ev = {'session_id': sid, 'cwd': str(root), 'transcript_path': str(self.tp), 'hook_event_name': 'Stop'}
+        cope.watch(ev, 'PostToolUse')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cope.on_stop(ev)                                            # no dance yet: sent back once
+        self.assertIn(cope.COMPACT_MESSAGE, json.loads(out.getvalue())['reason'])
+        dance = dict(asst('the dance\n## MUST READ\n/abs/a.md\n## LOG\n/abs/l.md', 122000),
+                     timestamp=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+        self.write([user('hi'), asst('a', 120000), dance])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cope.on_stop(ev)                                            # danced: armed and nudged
+        self.assertTrue(cope.read_session(sid)['compact_armed'])
+        self.assertIn('Continue exactly the work', json.loads(out.getvalue())['reason'])
+        cope.disarm_compaction(sid)
+
     def test_no_settings_file_before_means_none_after_and_a_stale_arm_is_undone(self):
         root, sid = self.proj, self.sid
         local = root / '.claude' / 'settings.local.json'
