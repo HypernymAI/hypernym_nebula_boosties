@@ -34,6 +34,10 @@ MENU = """Hypernym
     Set up an Embassy           a help desk your teammates' agents can use
     hypernym dropship coupe     sealed vendor compartments (Sibylline) and their approvals
 
+  Context relay (Claude Code)
+    hypernym relay on           carry the end of the conversation across /compact, with your compact dance
+    hypernym relay status       limit, warn point, carry and read sizes (limit 900k · carry 4k · read 400)
+
   Hypernym itself
     hypernym better             how Hypernym is doing for you, what to try next, and updates
     hypernym update             install the newest Hypernym everywhere on this computer"""
