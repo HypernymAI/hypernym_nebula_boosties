@@ -168,29 +168,61 @@ def compact_at(cfg: dict) -> int:
     return max(100000, cfg['limit'] + 100000)
 
 
+AC_KEYS = ('autoCompactEnabled', 'autoCompactWindow')
+
+
+def _set_key(text: str, key: str, value) -> str:
+    """Change ONE top-level key in a JSON settings file as text, so every other byte of the pilot's file stays exactly
+    as it was. value None removes the key (and its comma). Raises when the key's spot cannot be found safely."""
+    lit = json.dumps(value) if value is not None else None
+    pat = re.compile(r'(\n?[ \t]*)"' + re.escape(key) + r'"[ \t]*:[ \t]*(true|false|null|-?\d+(?:\.\d+)?)([ \t]*,?)')
+    m = pat.search(text)
+    if m:
+        if lit is not None:
+            return text[:m.start(2)] + lit + text[m.end(2):]
+        start, end = m.start(), m.end()
+        if not m.group(3).strip():                           # last key: take the comma before it instead
+            before = text[:start].rstrip()
+            if before.endswith(','):
+                start = len(before) - 1
+        return text[:start] + text[end:]
+    if lit is None:
+        return text
+    i = text.index('{')
+    rest = text[i + 1:]
+    m2 = re.match(r'(\s*)', rest)
+    indent = m2.group(1).split('\n')[-1] if '\n' in m2.group(1) else '  '
+    empty = rest.strip().startswith('}')
+    return text[:i + 1] + f'\n{indent}"{key}": {lit}' + ('' if empty else ',') + (rest if not empty else '\n' + rest.lstrip())
+
+
 def apply_autocompact(on: bool, cfg: dict) -> str:
-    """Switch Claude Code's own auto-compact to compact_at(cfg) (on) or put back what was there before (off)."""
-    cur = json.loads(CLAUDE_SETTINGS.read_text()) if CLAUDE_SETTINGS.exists() else {}
-    keys = ('autoCompactEnabled', 'autoCompactWindow')
+    """Switch Claude Code's own auto-compact to compact_at(cfg) (on) or put back what was there before (off).
+    Only those two keys change; the rest of ~/.claude/settings.json is left byte for byte."""
+    text = CLAUDE_SETTINGS.read_text() if CLAUDE_SETTINGS.exists() else '{}\n'
+    cur = json.loads(text)
     if on:
         if not CLAUDE_BEFORE.exists():
             private_dir(HOME)
-            write_atomic(CLAUDE_BEFORE, json.dumps({k: cur[k] for k in keys if k in cur}) + '\n')
-        cur['autoCompactEnabled'] = True
-        cur['autoCompactWindow'] = compact_at(cfg)
+            write_atomic(CLAUDE_BEFORE, json.dumps({k: cur[k] for k in AC_KEYS if k in cur}) + '\n')
+        new = _set_key(_set_key(text, 'autoCompactEnabled', True), 'autoCompactWindow', compact_at(cfg))
     else:
         if not CLAUDE_BEFORE.exists():
             return ''
         before = json.loads(CLAUDE_BEFORE.read_text())
-        for k in keys:
-            if k in before:
-                cur[k] = before[k]
-            elif k in cur:
-                del cur[k]
+        new = text
+        for k in AC_KEYS:
+            new = _set_key(new, k, before[k] if k in before else None)
+    out = json.loads(new)                                     # must still parse, and only our two keys may differ
+    if {k: v for k, v in out.items() if k not in AC_KEYS} != {k: v for k, v in cur.items() if k not in AC_KEYS}:
+        raise ValueError(f"cope would have changed more than auto-compact in {CLAUDE_SETTINGS}; left it alone")
+    if new != text:
+        mode = CLAUDE_SETTINGS.stat().st_mode & 0o777 if CLAUDE_SETTINGS.exists() else 0o644
+        write_atomic(CLAUDE_SETTINGS, new, mode)
+    if not on:
         CLAUDE_BEFORE.unlink()
-    write_atomic(CLAUDE_SETTINGS, json.dumps(cur, indent=2) + '\n', 0o644)
-    return (f"Claude Code auto-compact: on at {kfmt(compact_at(cfg))} tokens ({CLAUDE_SETTINGS}); new windows pick it up."
-            if on else f"Claude Code auto-compact: put back as it was ({CLAUDE_SETTINGS}).")
+    return (f"Claude Code auto-compact: on at {kfmt(compact_at(cfg))} tokens ({CLAUDE_SETTINGS}, only those two keys); "
+            "new windows pick it up." if on else f"Claude Code auto-compact: put back as it was ({CLAUDE_SETTINGS}).")
 
 
 def session_file(sid: str) -> Path:

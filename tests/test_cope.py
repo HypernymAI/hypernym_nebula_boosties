@@ -211,15 +211,30 @@ class Relay(unittest.TestCase):
     def test_on_switches_claude_autocompact_and_off_puts_it_back(self):
         cs = Path(os.environ['HOME']) / '.claude' / 'settings.json'
         cs.parent.mkdir(parents=True, exist_ok=True)
-        cs.write_text(json.dumps({'theme': 'dark', 'autoCompactEnabled': False}))
         self.write([user('hi'), asst('a', 1000)])
-        self.assertIn('auto-compact: on at 1M', self.say('hypernym cope on'))
-        self.assertEqual(json.loads(cs.read_text()), {'theme': 'dark', 'autoCompactEnabled': True, 'autoCompactWindow': 1000000})
-        self.say('hypernym cope limit 52k')
-        self.assertEqual(json.loads(cs.read_text())['autoCompactWindow'], 152000)
-        self.say('hypernym cope off')
-        self.assertEqual(json.loads(cs.read_text()), {'theme': 'dark', 'autoCompactEnabled': False})
-        self.say('hypernym cope limit 900k')
+        originals = [
+            '{\n    "theme":"dark",   "autoCompactEnabled": false,\n    "permissions": {"allow": ["Bash(ls:*)"]},\n'
+            '    "statusLine": {"type": "command", "command": "x"}\n}\n',
+            '{\n  "zeta": 1,\n  "alpha": {"nested": [1, 2]}\n}',
+            '{}\n']
+        for original in originals:
+            cs.write_text(original)
+            self.assertIn('auto-compact: on at 1M', self.say('hypernym cope on'))
+            on = cs.read_text()
+            d = json.loads(on)
+            self.assertEqual((d['autoCompactEnabled'], d['autoCompactWindow']), (True, 1000000))
+            other = {k: v for k, v in d.items() if k not in cope.AC_KEYS}
+            self.assertEqual(other, {k: v for k, v in json.loads(original).items() if k not in cope.AC_KEYS})
+            for line in original.splitlines():                                         # every other line untouched
+                if 'autoCompact' not in line and line.strip() not in ('{}', ''):
+                    self.assertIn(line.split('"autoCompactEnabled"')[0], on)
+            self.say('hypernym cope limit 52k')
+            self.assertEqual(json.loads(cs.read_text())['autoCompactWindow'], 152000)
+            self.say('hypernym cope off')
+            self.assertEqual(json.loads(cs.read_text()), json.loads(original))
+            if original != '{}\n':
+                self.assertEqual(cs.read_text(), original)                              # byte for byte
+            self.say('hypernym cope limit 900k')
 
     def test_stop_sends_it_back_to_dance_once(self):
         self.say('hypernym cope on')
