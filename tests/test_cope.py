@@ -217,7 +217,7 @@ class Relay(unittest.TestCase):
         self.write([user('hi'), asst('a', 960000)])
         on = self.say('hypernym cope on')
         self.assertIn('ON for this window only', on)
-        self.assertIn("claude --settings '{\"autoCompactEnabled\": true, \"autoCompactWindow\": 1000000}'", on)
+        self.assertNotIn("claude --settings", on, "no command line to run")
         self.assertIn('OFF', self.say('hypernym cope status', sid='other-window'))
         ev = lambda sid: self.hook('tool', hook_event_name='PostToolUse', session_id=sid)
         self.assertEqual(ev('other-window'), '')                                          # another window: nothing

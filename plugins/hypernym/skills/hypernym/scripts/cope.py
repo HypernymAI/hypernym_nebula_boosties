@@ -534,9 +534,7 @@ def status_text(cfg: dict, event: dict) -> str:
              f"  carry   {kfmt(cfg['carry'])} tokens of the conversation's end into the restart",
              f"  read    first {cfg['read_head']} and last {cfg['read_tail']} lines of each must-read doc",
              f"  this window: {('%s tokens' % format(tokens, ',')) if tokens is not None else 'no count yet'}",
-             "  Claude Code compacts by itself only in a window started with auto-compact on (no hook can start a",
-             "  compaction, and cope never changes your settings files). Start a cope window with:",
-             "    " + launch_line(cfg),
+             "  at the limit: the work stops, the compact dance is done, then type /compact (nothing else to run)",
              "  these settings are for THIS window only; no other window is affected"]
     return '\n'.join(lines)
 
