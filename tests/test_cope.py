@@ -219,7 +219,7 @@ class Relay(unittest.TestCase):
             '{}\n']
         for original in originals:
             cs.write_text(original)
-            self.assertIn('auto-compact: on at 1M', self.say('hypernym cope on'))
+            self.assertIn('ON for ALL your Claude windows (window 1M', self.say('hypernym cope on'))
             on = cs.read_text()
             d = json.loads(on)
             self.assertEqual((d['autoCompactEnabled'], d['autoCompactWindow']), (True, 1000000))
@@ -235,6 +235,21 @@ class Relay(unittest.TestCase):
             if original != '{}\n':
                 self.assertEqual(cs.read_text(), original)                              # byte for byte
             self.say('hypernym cope limit 900k')
+
+    def test_off_leaves_a_hand_edited_file_alone(self):
+        cs = Path(os.environ['HOME']) / '.claude' / 'settings.json'
+        cs.parent.mkdir(parents=True, exist_ok=True)
+        cs.write_text('{\n  "autoCompactEnabled": false\n}\n')
+        self.write([user('hi'), asst('a', 1000)])
+        self.say('hypernym cope on')
+        cs.write_text(cs.read_text().replace('1000000', '700000'))                         # the pilot changed it
+        self.assertIn('left as it is', self.say('hypernym cope off'))
+        self.assertEqual(json.loads(cs.read_text())['autoCompactWindow'], 700000)
+        cs.write_text('{\n  "autoCompactEnabled": false\n}\n')
+        self.say('hypernym cope on')
+        self.say('hypernym cope on')                                                     # twice: before stays the real one
+        self.say('hypernym cope off')
+        self.assertEqual(cs.read_text(), '{\n  "autoCompactEnabled": false\n}\n')
 
     def test_stop_sends_it_back_to_dance_once(self):
         self.say('hypernym cope on')

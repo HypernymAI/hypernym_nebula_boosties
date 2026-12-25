@@ -35,7 +35,7 @@ sys.dont_write_bytecode = True      # a cache file written into Codex's plugin c
 import time
 from pathlib import Path
 
-HOME = Path.home() / '.hypernym' / 'cope'
+HOME = Path(os.environ['COPE_HOME']) if 'COPE_HOME' in os.environ else Path.home() / '.hypernym' / 'cope'
 SETTINGS = HOME / 'settings.json'
 SESSIONS = HOME / 'sessions'
 ERRORS = HOME / 'errors.log'
@@ -201,28 +201,34 @@ def apply_autocompact(on: bool, cfg: dict) -> str:
     Only those two keys change; the rest of ~/.claude/settings.json is left byte for byte."""
     text = CLAUDE_SETTINGS.read_text() if CLAUDE_SETTINGS.exists() else '{}\n'
     cur = json.loads(text)
+    mine = {k: cur[k] for k in AC_KEYS if k in cur}
+    rec = json.loads(CLAUDE_BEFORE.read_text()) if CLAUDE_BEFORE.exists() else None
+    ours = rec is not None and mine == rec['wrote']        # the file still holds exactly what cope wrote
     if on:
-        if not CLAUDE_BEFORE.exists():
-            private_dir(HOME)
-            write_atomic(CLAUDE_BEFORE, json.dumps({k: cur[k] for k in AC_KEYS if k in cur}) + '\n')
+        want = {'autoCompactEnabled': True, 'autoCompactWindow': compact_at(cfg)}
+        before = rec['before'] if ours else mine            # never trust a before-file the file no longer matches
+        private_dir(HOME)
+        write_atomic(CLAUDE_BEFORE, json.dumps({'before': before, 'wrote': want}) + '\n')
         new = _set_key(_set_key(text, 'autoCompactEnabled', True), 'autoCompactWindow', compact_at(cfg))
     else:
-        if not CLAUDE_BEFORE.exists():
+        if rec is None:
             return ''
-        before = json.loads(CLAUDE_BEFORE.read_text())
+        CLAUDE_BEFORE.unlink()
+        if not ours:
+            return (f"Claude Code auto-compact: left as it is — {CLAUDE_SETTINGS} was changed since cope switched it on.")
         new = text
         for k in AC_KEYS:
-            new = _set_key(new, k, before[k] if k in before else None)
+            new = _set_key(new, k, rec['before'][k] if k in rec['before'] else None)
     out = json.loads(new)                                     # must still parse, and only our two keys may differ
     if {k: v for k, v in out.items() if k not in AC_KEYS} != {k: v for k, v in cur.items() if k not in AC_KEYS}:
         raise ValueError(f"cope would have changed more than auto-compact in {CLAUDE_SETTINGS}; left it alone")
     if new != text:
         mode = CLAUDE_SETTINGS.stat().st_mode & 0o777 if CLAUDE_SETTINGS.exists() else 0o644
         write_atomic(CLAUDE_SETTINGS, new, mode)
-    if not on:
-        CLAUDE_BEFORE.unlink()
-    return (f"Claude Code auto-compact: on at {kfmt(compact_at(cfg))} tokens ({CLAUDE_SETTINGS}, only those two keys); "
-            "new windows pick it up." if on else f"Claude Code auto-compact: put back as it was ({CLAUDE_SETTINGS}).")
+    return (f"Claude Code auto-compact is now ON for ALL your Claude windows (window {kfmt(compact_at(cfg))} tokens; only "
+            f"autoCompactEnabled and autoCompactWindow changed in {CLAUDE_SETTINGS}); new windows pick it up. "
+            "`hypernym cope off` puts both back." if on
+            else f"Claude Code auto-compact: put back exactly as it was ({CLAUDE_SETTINGS}).")
 
 
 def session_file(sid: str) -> Path:
