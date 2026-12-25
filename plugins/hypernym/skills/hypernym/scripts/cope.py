@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Context relay (Claude Code only): carry the end of a long conversation across a compaction, and run the pilot's own
+Cope (Claude Code only): carry the end of a long conversation across a compaction, and run the pilot's own
 compact message at the limit and her initiation message on the restart.
 
   limit (default 900,000 tokens)   → the pilot's COMPACT MESSAGE (the compact dance), once; Claude writes
-                                     <project>/.hypernym/relay/handoff.md (MUST READ + LOG) and asks for /compact
+                                     <project>/.hypernym/cope/handoff.md (MUST READ + LOG) and asks for /compact
   warn range (limit-50k → limit)   → her exhaustion statement, once (10% below a limit under 500k)
-  PreCompact (manual | auto)       → the last `carry` tokens of the conversation → <project>/.hypernym/relay/snapshot.md,
+  PreCompact (manual | auto)       → the last `carry` tokens of the conversation → <project>/.hypernym/cope/snapshot.md,
                                      imported by a marked block in CLAUDE.local.md; the compact message also goes to
                                      the summary
   SessionStart(compact)            → her INITIATION MESSAGE with {context} = that snapshot, plus the exact head/tail
@@ -19,8 +19,8 @@ install_autoload relies on the same thing). Only OUR marked block is ever touche
 every other line stay as they were (read-modify-write, atomic replace).
 
 Typed commands (UserPromptSubmit, pass-through, never a block):
-  hypernym relay on | off | status | limit 900k | warn 850k | carry 4k | read 400 | read 400/1200 | statement <text>
-Settings: ~/.hypernym/relay/settings.json. State: ~/.hypernym/relay/. Kill switch: HYPERNYM_RELAY=0.
+  hypernym cope on | off | status | limit 900k | warn 850k | carry 4k | read 400 | read 400/1200 | statement <text>
+Settings: ~/.hypernym/cope/settings.json. State: ~/.hypernym/cope/. Kill switch: HYPERNYM_COPE=0.
 Never writes inside the plugin folder. Every transcript read is bounded.
 """
 import datetime
@@ -33,15 +33,15 @@ sys.dont_write_bytecode = True      # a cache file written into Codex's plugin c
 import time
 from pathlib import Path
 
-HOME = Path.home() / '.hypernym' / 'relay'
+HOME = Path.home() / '.hypernym' / 'cope'
 SETTINGS = HOME / 'settings.json'
 SESSIONS = HOME / 'sessions'
 ERRORS = HOME / 'errors.log'
-PROJECT_REL = Path('.hypernym') / 'relay'
+PROJECT_REL = Path('.hypernym') / 'cope'
 SNAPSHOT = 'snapshot.md'
 HANDOFF = 'handoff.md'
-BEGIN = '<!-- hypernym:relay begin -->'
-END = '<!-- hypernym:relay end -->'
+BEGIN = '<!-- hypernym:cope begin -->'
+END = '<!-- hypernym:cope end -->'
 CHARS_PER_TOKEN = 4                 # the carry is set in tokens; the cut is made at ~4 characters per token
 MAX_CONTEXT = 6000                  # hook text stays well under Claude Code's 10,000-character field cap
 TOKEN_TAIL = 262144
@@ -87,7 +87,7 @@ def in_codex(event: dict) -> bool:
 
 
 def killed() -> bool:
-    return 'HYPERNYM_RELAY' in os.environ and os.environ['HYPERNYM_RELAY'] == '0'
+    return 'HYPERNYM_COPE' in os.environ and os.environ['HYPERNYM_COPE'] == '0'
 
 
 # ------------------------------------------------------------------------------------------------------- files
@@ -345,16 +345,16 @@ def carry_tail(path: Path, carry_tokens: int) -> list:
 
 
 # ------------------------------------------------------------------------------------------------------- CLAUDE.local.md
-def relay_dir(root: Path) -> Path:
+def cope_dir(root: Path) -> Path:
     return root / PROJECT_REL
 
 
 def block(root: Path) -> str:
     rel = PROJECT_REL.as_posix()
-    lines = [BEGIN, '# Context relay (local; only for the restart right after a compaction)', '',
+    lines = [BEGIN, '# Cope (local; only for the restart right after a compaction)', '',
              "Below: the end of the conversation from before the compaction, then the previous context's handoff. "
              "The session-start note says what to do with them.", '', f'@{rel}/{SNAPSHOT}']
-    if (relay_dir(root) / HANDOFF).exists():
+    if (cope_dir(root) / HANDOFF).exists():
         lines.append(f'@{rel}/{HANDOFF}')
     lines.append(END)
     return '\n'.join(lines) + '\n'
@@ -414,7 +414,7 @@ def git_exclude(root: Path) -> None:
 
 # ------------------------------------------------------------------------------------------------------- docs + text
 def handoff_sections(root: Path) -> dict:
-    f = relay_dir(root) / HANDOFF
+    f = cope_dir(root) / HANDOFF
     out = {'MUST READ': [], 'LOG': []}
     if not f.exists():
         return out
@@ -472,10 +472,10 @@ def kfmt(n: int) -> str:
 
 def threshold_text(root: Path, cfg: dict, tokens: int) -> str:
     log = newest_log(root)
-    return (f"CONTEXT RELAY — the context is at {tokens:,} tokens (limit {cfg['limit']:,}). Finish the sentence you "
+    return (f"COPE — the context is at {tokens:,} tokens (limit {cfg['limit']:,}). Finish the sentence you "
             "are on. Then the pilot's compact message, non-optional, out loud in your reply in full:\n\n"
             + cfg['compact_message'] + "\n\n"
-            f"Also write {relay_dir(root) / HANDOFF} (create the folder if needed) with exactly these sections:\n"
+            f"Also write {cope_dir(root) / HANDOFF} (create the folder if needed) with exactly these sections:\n"
             "## MUST READ\n<one absolute path per line: every document and production-steps log a successor must read "
             "to finish this work>\n## LOG\n<the absolute path of the log that already exists for this work"
             + (f" — likely {log}" if log is not None else "") + ">\n"
@@ -495,10 +495,10 @@ def initiation_text(root: Path, cfg: dict, armed: dict, danced: bool) -> str:
         docs.append(log)
     orders = [read_order(d, cfg['read_head'], cfg['read_tail']) for d in docs if d.is_file()]
     missing = [str(d) for d in docs if not d.is_file()]
-    context = (f"{armed['snapshot']} — the last {armed['lines']} lines (~{armed['carry']:,} tokens) of the "
-               "conversation before this compaction, already in your context through the CLAUDE.local.md relay "
+    context = (f"{armed['snapshot']} — the last {armed['lines']} lines (~{armed['tokens_carried']:,} tokens) of the "
+               "conversation before this compaction, already in your context through the CLAUDE.local.md cope "
                "block; if it is not, Read that file in full first")
-    parts = ["CONTEXT RELAY — the pilot's initiation message, NON-OPTIONAL, before anything else:", '',
+    parts = ["COPE — the pilot's initiation message, NON-OPTIONAL, before anything else:", '',
              fill(cfg['initiation_message'], context=context, head=cfg['read_head'], tail=cfg['read_tail']), '']
     if orders:
         parts.append("The documentation, read exactly like this (plus anything else the summary or snapshot names as "
@@ -518,7 +518,7 @@ def initiation_text(root: Path, cfg: dict, armed: dict, danced: bool) -> str:
 
 
 # ------------------------------------------------------------------------------------------------------- typed commands
-COMMAND = re.compile(r'\s*hypernym\s+relay\b(.*)', re.IGNORECASE | re.S)
+COMMAND = re.compile(r'\s*hypernym\s+cope\b(.*)', re.IGNORECASE | re.S)
 
 
 def parse_tokens(s: str) -> int:
@@ -534,8 +534,8 @@ def status_text(cfg: dict, event: dict) -> str:
     tokens = None
     if 'transcript_path' in event and isinstance(event['transcript_path'], str):
         tokens = context_tokens(Path(event['transcript_path']))
-    lines = [f"Hypernym context relay: {'ON' if cfg['enabled'] else 'OFF'}"
-             + ('  (HYPERNYM_RELAY=0: switched off by the environment)' if killed() else ''),
+    lines = [f"Hypernym cope: {'ON' if cfg['enabled'] else 'OFF'}"
+             + ('  (HYPERNYM_COPE=0: switched off by the environment)' if killed() else ''),
              f"  limit   {kfmt(cfg['limit'])} tokens: the compact message",
              f"  warn    {kfmt(warn_at(cfg))} tokens: the exhaustion statement",
              f"  carry   {kfmt(cfg['carry'])} tokens of the conversation's end into the restart",
@@ -546,7 +546,7 @@ def status_text(cfg: dict, event: dict) -> str:
 
 
 def command(event: dict):
-    """A typed `hypernym relay …` → (result text) or None when the prompt is not one."""
+    """A typed `hypernym cope …` → (result text) or None when the prompt is not one."""
     if 'prompt' not in event or not isinstance(event['prompt'], str):
         return None
     m = COMMAND.fullmatch(event['prompt'].strip().rstrip('.!'))
@@ -559,9 +559,9 @@ def command(event: dict):
         if word in ('', 'status'):
             return status_text(load(), event)
         if word == 'on':
-            return "Context relay is ON.\n" + status_text(save({'enabled': True}), event)
+            return "Cope is ON.\n" + status_text(save({'enabled': True}), event)
         if word == 'off':
-            return "Context relay is OFF (nothing is watched or carried).\n" + status_text(save({'enabled': False}), event)
+            return "Cope is OFF (nothing is watched or carried).\n" + status_text(save({'enabled': False}), event)
         if word == 'limit':
             n = parse_tokens(rest)
             cfg = load()
@@ -585,13 +585,13 @@ def command(event: dict):
         if word == 'statement':
             rest = re.split(r'\bstatement\b', event['prompt'], maxsplit=1, flags=re.IGNORECASE)[1]   # keep its punctuation
             if not rest.strip():
-                raise ValueError("statement needs the text, e.g. hypernym relay statement Wrap up, we're nearly full.")
+                raise ValueError("statement needs the text, e.g. hypernym cope statement Wrap up, we're nearly full.")
             save({'exhaustion_statement': rest.strip()})
             return "Exhaustion statement set to:\n  " + rest.strip()
-        return ("Unknown relay command. Use: hypernym relay on | off | status | limit 900k | warn 850k | carry 4k | "
+        return ("Unknown cope command. Use: hypernym cope on | off | status | limit 900k | warn 850k | carry 4k | "
                 "read 400 | read 400/1200 | statement <text>")
     except ValueError as e:
-        return f"Relay: {e}"
+        return f"Cope: {e}"
 
 
 # ------------------------------------------------------------------------------------------------------- hook bodies
@@ -609,9 +609,9 @@ def on_prompt(ev: dict) -> None:
     result = command(ev)
     if result is not None:
         emit('UserPromptSubmit',
-             "<hypernym-relay>\nYour user typed a Hypernym relay command. It has ALREADY been applied; you cannot and "
+             "<hypernym-cope>\nYour user typed a Hypernym cope command. It has ALREADY been applied; you cannot and "
              "must not redo or change it. Show your user this result exactly, in a short reply, and do nothing else:\n"
-             + result + "\n</hypernym-relay>")
+             + result + "\n</hypernym-cope>")
         return
     watch(ev, 'UserPromptSubmit')
 
@@ -635,10 +635,10 @@ def watch(ev: dict, event_name: str) -> None:
     root = project_root(ev['cwd'])
     if band == 'warn':
         emit(event_name, fill(cfg['exhaustion_statement'], tokens=f"{tokens:,}", limit=f"{cfg['limit']:,}"),
-             f"Context relay: {kfmt(tokens // 1000 * 1000)} tokens — getting near the {kfmt(cfg['limit'])} limit.")
+             f"Cope: {kfmt(tokens // 1000 * 1000)} tokens — getting near the {kfmt(cfg['limit'])} limit.")
     else:
         emit(event_name, threshold_text(root, cfg, tokens),
-             f"Context relay: {kfmt(tokens // 1000 * 1000)} tokens — compact dance requested; run /compact after it.")
+             f"Cope: {kfmt(tokens // 1000 * 1000)} tokens — compact dance requested; run /compact after it.")
 
 
 def on_precompact(ev: dict) -> None:
@@ -650,21 +650,23 @@ def on_precompact(ev: dict) -> None:
     lines = carry_tail(path, cfg['carry'])
     tokens = context_tokens(path)
     trigger = ev['trigger'] if 'trigger' in ev else '?'
-    head = [f"# Conversation before compaction — last {len(lines)} lines (~{cfg['carry']:,} tokens)",
+    head = [f"# Conversation before compaction — last {len(lines)} lines "
+            f"(~{sum(len(x) + 1 for x in lines) // CHARS_PER_TOKEN:,} tokens; carry {cfg['carry']:,})",
             f"session {ev['session_id']} · compacted {time.strftime('%Y-%m-%d %H:%M')} ({trigger}) · context was "
             f"{tokens if tokens is not None else '?'} tokens · {root}",
             "(rendered: user/Claude text, one line per tool call, first lines of each tool result)", '']
-    snap = relay_dir(root) / SNAPSHOT
-    private_dir(relay_dir(root))
+    snap = cope_dir(root) / SNAPSHOT
+    private_dir(cope_dir(root))
     write_atomic(snap, '\n'.join(head + lines) + '\n')
     install_block(root)
     st = read_session(ev['session_id'])
     danced = 'limit' in st['fired']
-    handoff = relay_dir(root) / HANDOFF
+    handoff = cope_dir(root) / HANDOFF
     if danced and handoff.exists():
         danced = handoff.stat().st_mtime >= st['fired']['limit']
     st.update({'fired': {}, 'consumed': False,
                'armed': {'root': str(root), 'snapshot': str(snap), 'lines': len(lines), 'carry': cfg['carry'],
+                         'tokens_carried': sum(len(x) + 1 for x in lines) // CHARS_PER_TOKEN,
                          'at': time.time(), 'tokens': tokens, 'trigger': trigger, 'danced': danced}})
     write_session(ev['session_id'], st)
     print("In the summary, include 'COMPACT DANCE INPUTS': the exact paths of every document and production-steps "
@@ -693,7 +695,7 @@ def on_start(ev: dict) -> None:
     if not block_installed(root):
         install_block(root)
     emit('SessionStart', initiation_text(root, cfg, armed, armed['danced']),
-         f"Context relay: the last {armed['lines']} lines (~{kfmt(armed['carry'])} tokens) are back in context; "
+         f"Cope: the last {armed['lines']} lines (~{armed['tokens_carried']:,} of {kfmt(armed['carry'])} tokens) are back in context; "
          "initiation message sent.")
 
 

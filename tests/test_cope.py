@@ -1,4 +1,4 @@
-"""Context relay: every hook through its real entry point (stdin JSON → stdout), on fixture transcripts.
+"""Cope: every hook through its real entry point (stdin JSON → stdout), on fixture transcripts.
 HOME and DROPSHIP_HOME point at a temp dir BEFORE anything is imported, so nothing touches the real ~/.hypernym."""
 import json
 import os
@@ -8,16 +8,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-TMP = Path(tempfile.mkdtemp(prefix='relay-test-'))
+TMP = Path(tempfile.mkdtemp(prefix='cope-test-'))
 os.environ['HOME'] = str(TMP / 'home')
 os.environ['DROPSHIP_HOME'] = str(TMP / 'dropship')
 (TMP / 'home').mkdir()
 SCRIPTS = Path(__file__).resolve().parents[1] / 'plugins/hypernym/skills/hypernym/scripts'
-HOOK = SCRIPTS / 'relay_hook.py'
+HOOK = SCRIPTS / 'cope_hook.py'
 sys.path.insert(0, str(SCRIPTS))
 sys.dont_write_bytecode = True
 
-import relay  # noqa: E402
+import cope  # noqa: E402
 
 AUTOLOAD = '<!-- hypernym:autoload begin -->\n@.hypernym/treatment_prompt.md\n<!-- hypernym:autoload end -->\n'
 
@@ -58,9 +58,9 @@ class Relay(unittest.TestCase):
         (self.proj / '__production_steps' / '2026_12_24_relay.md').write_text('log\n')
         self.tp = self.d / 'session.jsonl'
         self.sid = 'sess-' + self.d.name
-        self.env = {k: v for k, v in os.environ.items() if k not in ('PLUGIN_ROOT', 'HYPERNYM_RELAY')}
+        self.env = {k: v for k, v in os.environ.items() if k not in ('PLUGIN_ROOT', 'HYPERNYM_COPE')}
         self.env['CLAUDE_PROJECT_DIR'] = str(self.proj)
-        for f in (relay.SETTINGS,):
+        for f in (cope.SETTINGS,):
             if f.exists():
                 f.unlink()
 
@@ -87,33 +87,33 @@ class Relay(unittest.TestCase):
     def test_off_by_default_and_typed_commands(self):
         self.write([user('hi'), asst('a', 960000)])
         self.assertEqual(self.hook('tool', hook_event_name='PostToolUse'), '')         # off: nothing watched
-        self.assertIn('OFF', self.say('hypernym relay status'))
-        on = self.say('hypernym relay on')
-        self.assertIn('Context relay is ON', on)
+        self.assertIn('OFF', self.say('hypernym cope status'))
+        on = self.say('hypernym cope on')
+        self.assertIn('Cope is ON', on)
         self.assertIn('limit   900k', on)
         self.assertIn('carry   4k', on)
         self.assertIn('first 400 and last 400', on)
         self.assertIn('960,000 tokens', on)
-        self.assertIn('limit   1.2M', self.say('Hypernym relay limit 1.2m'))
-        self.assertIn('warn    1.15M', self.say('hypernym relay status'))
-        self.assertIn('carry   8k', self.say('hypernym relay carry 8k tokens'))
-        self.assertIn('first 400 and last 1200', self.say('hypernym relay read 400/1200'))
-        self.assertIn('warn    850k', self.say('hypernym relay limit 900k') and self.say('hypernym relay warn 850k'))
-        self.assertIn('not a token count', self.say('hypernym relay carry lots'))
-        self.say('hypernym relay warn auto')
-        self.assertIn('warn    46.8k', self.say('hypernym relay limit 52k'))          # small limit: 10% below
-        self.say('hypernym relay limit 900k')
-        self.say('hypernym relay warn 850k')
-        self.say('hypernym relay statement Wrap it up, {tokens} used.')
-        s = json.loads(relay.SETTINGS.read_text())
+        self.assertIn('limit   1.2M', self.say('Hypernym cope limit 1.2m'))
+        self.assertIn('warn    1.15M', self.say('hypernym cope status'))
+        self.assertIn('carry   8k', self.say('hypernym cope carry 8k tokens'))
+        self.assertIn('first 400 and last 1200', self.say('hypernym cope read 400/1200'))
+        self.assertIn('warn    850k', self.say('hypernym cope limit 900k') and self.say('hypernym cope warn 850k'))
+        self.assertIn('not a token count', self.say('hypernym cope carry lots'))
+        self.say('hypernym cope warn auto')
+        self.assertIn('warn    46.8k', self.say('hypernym cope limit 52k'))          # small limit: 10% below
+        self.say('hypernym cope limit 900k')
+        self.say('hypernym cope warn 850k')
+        self.say('hypernym cope statement Wrap it up, {tokens} used.')
+        s = json.loads(cope.SETTINGS.read_text())
         self.assertEqual((s['limit'], s['warn'], s['carry'], s['read_head'], s['read_tail']), (900000, 850000, 8000, 400, 1200))
         self.assertEqual(s['exhaustion_statement'], 'Wrap it up, {tokens} used.')
-        for p in ('please hypernym relay on', 'He said "hypernym relay off"', 'hypernym relay on\nthen rm -rf'):
-            self.assertNotIn('hypernym-relay', self.hook('prompt', prompt=p, hook_event_name='UserPromptSubmit'))
-        self.assertTrue(json.loads(relay.SETTINGS.read_text())['enabled'])
+        for p in ('please hypernym cope on', 'He said "hypernym cope off"', 'hypernym cope on\nthen rm -rf'):
+            self.assertNotIn('hypernym-cope', self.hook('prompt', prompt=p, hook_event_name='UserPromptSubmit'))
+        self.assertTrue(json.loads(cope.SETTINGS.read_text())['enabled'])
 
     def test_bands_once_and_no_block(self):
-        self.say('hypernym relay on')
+        self.say('hypernym cope on')
         self.write([user('hi'), asst('a', 800000)])
         self.assertEqual(self.hook('tool', hook_event_name='PostToolUse'), '')
         self.write([asst('b', 860000, zero_top=True)], 'a')
@@ -124,26 +124,26 @@ class Relay(unittest.TestCase):
         self.write([asst('c', 905000)], 'a')
         out = json.loads(self.hook('prompt', prompt='go on', hook_event_name='UserPromptSubmit'))
         ctx = out['hookSpecificOutput']['additionalContext']
-        self.assertIn(relay.COMPACT_MESSAGE, ctx)
+        self.assertIn(cope.COMPACT_MESSAGE, ctx)
         self.assertIn('## MUST READ', ctx)
         self.assertIn('2026_12_24_relay.md', ctx)
         self.assertNotIn('decision', out)
         self.assertEqual(self.hook('prompt', prompt='x', hook_event_name='UserPromptSubmit'), '')
 
     def test_round_trip_both_blocks_and_carry_in_tokens(self):
-        self.say('hypernym relay on')
+        self.say('hypernym cope on')
         recs = [user('<system-reminder>noise</system-reminder>start')]
         for i in range(3000):
             recs += [user(f'ask {i}'), asst(f'answer {i}', 900000 + i, tool=f'echo {i}'),
                      result('\n'.join(f'out {i}.{j}' for j in range(20)))]
         self.write(recs)
         self.hook('prompt', prompt='x', hook_event_name='UserPromptSubmit')              # limit fires
-        (self.proj / '.hypernym' / 'relay').mkdir(parents=True, exist_ok=True)
-        (self.proj / '.hypernym' / 'relay' / 'handoff.md').write_text(
+        (self.proj / '.hypernym' / 'cope').mkdir(parents=True, exist_ok=True)
+        (self.proj / '.hypernym' / 'cope' / 'handoff.md').write_text(
             '## MUST READ\n- CLAUDE.md\n## LOG\n__production_steps/2026_12_24_relay.md\n')
         out = self.hook('precompact', trigger='manual', hook_event_name='PreCompact')
-        self.assertIn(relay.COMPACT_MESSAGE, out)
-        snap = self.proj / '.hypernym' / 'relay' / 'snapshot.md'
+        self.assertIn(cope.COMPACT_MESSAGE, out)
+        snap = self.proj / '.hypernym' / 'cope' / 'snapshot.md'
         text = snap.read_text()
         self.assertLessEqual(len(text), 4000 * 4 + 600)                                 # ~4k tokens + header
         self.assertIn('answer 2999', text)
@@ -151,8 +151,8 @@ class Relay(unittest.TestCase):
         self.assertEqual(snap.stat().st_mode & 0o777, 0o600)
         loc = self.local()
         self.assertTrue(loc.startswith('# mine\n\n' + AUTOLOAD))                       # theirs exactly as it was
-        self.assertIn('@.hypernym/relay/snapshot.md', loc)
-        self.assertIn('@.hypernym/relay/handoff.md', loc)
+        self.assertIn('@.hypernym/cope/snapshot.md', loc)
+        self.assertIn('@.hypernym/cope/handoff.md', loc)
         self.assertIn('.hypernym/', (self.proj / '.git' / 'info' / 'exclude').read_text())
         self.write([BOUNDARY, user('summary', isCompactSummary=True)], 'a')
         self.assertEqual(self.hook('prompt', prompt='hi', hook_event_name='UserPromptSubmit'), '')   # no stale alarm
@@ -164,16 +164,16 @@ class Relay(unittest.TestCase):
         self.assertIn('snapshot.md', ctx)
         self.assertIn('(1000 lines): lines 1–400 (offset 1, limit 400) AND lines 601–1000 (offset 601, limit 400)', ctx)
         self.assertNotIn('did not happen', ctx)                                          # danced before compacting
-        self.assertIn('~4k tokens', out['systemMessage'])
+        self.assertIn('of 4k tokens', out['systemMessage'])
         self.hook('stop', hook_event_name='Stop')
-        self.assertIn('hypernym:relay begin', self.local())                              # no reply yet: kept
+        self.assertIn('hypernym:cope begin', self.local())                              # no reply yet: kept
         self.write([user('go'), asst('done', 40000)], 'a')
         self.hook('stop', hook_event_name='Stop')
         self.assertEqual(self.local(), '# mine\n\n' + AUTOLOAD)                          # ours gone, theirs intact
         self.assertEqual(self.hook('start', source='compact', hook_event_name='SessionStart'), '')
 
     def test_ran_out_without_dance_restart_dances(self):
-        self.say('hypernym relay on')
+        self.say('hypernym cope on')
         self.write([user('hi'), asst('a', 500000)])
         self.hook('precompact', trigger='manual', hook_event_name='PreCompact')
         self.write([BOUNDARY], 'a')
@@ -182,16 +182,16 @@ class Relay(unittest.TestCase):
         self.assertIn('Compact Dance', ctx)
 
     def test_fresh_startup_removes_block_resume_keeps_it(self):
-        self.say('hypernym relay on')
+        self.say('hypernym cope on')
         self.write([user('hi'), asst('a', 1000)])
         self.hook('precompact', trigger='auto', hook_event_name='PreCompact')
         self.hook('start', source='resume', hook_event_name='SessionStart')
-        self.assertIn('hypernym:relay begin', self.local())
+        self.assertIn('hypernym:cope begin', self.local())
         self.hook('start', source='startup', hook_event_name='SessionStart', session_id='other')
         self.assertEqual(self.local(), '# mine\n\n' + AUTOLOAD)
 
     def test_codex_and_kill_switch_are_silent(self):
-        self.say('hypernym relay on')
+        self.say('hypernym cope on')
         self.write([user('hi'), asst('a', 960000)])
         self.assertEqual(self.hook('tool', env={**self.env, 'PLUGIN_ROOT': '/x'}, hook_event_name='PostToolUse'), '')
         codex = Path(os.environ['HOME']) / '.codex' / 'sessions' / 'rollout-x.jsonl'
@@ -200,23 +200,23 @@ class Relay(unittest.TestCase):
         ev = {'session_id': self.sid, 'transcript_path': str(codex), 'cwd': str(self.proj), 'hook_event_name': 'PostToolUse'}
         p = subprocess.run([sys.executable, str(HOOK), 'tool'], input=json.dumps(ev), capture_output=True, text=True, env=self.env)
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, '', ''))
-        self.assertEqual(self.hook('prompt', env={**self.env, 'HYPERNYM_RELAY': '0'}, prompt='hypernym relay off',
+        self.assertEqual(self.hook('prompt', env={**self.env, 'HYPERNYM_COPE': '0'}, prompt='hypernym cope off',
                                    hook_event_name='UserPromptSubmit'), '')
-        self.assertTrue(json.loads(relay.SETTINGS.read_text())['enabled'])
+        self.assertTrue(json.loads(cope.SETTINGS.read_text())['enabled'])
         self.assertIn('960,000', json.loads(self.hook('tool', hook_event_name='PostToolUse'))['hookSpecificOutput']['additionalContext'])
 
     def test_bad_input_and_errors_exit_quietly(self):
         for stdin in ('broken', '[]', '{}'):
             p = subprocess.run([sys.executable, str(HOOK), 'tool'], input=stdin, capture_output=True, text=True, env=self.env)
             self.assertEqual((p.returncode, p.stdout, p.stderr), (0, '', ''))
-        relay.private_dir(relay.HOME)
-        relay.SETTINGS.write_text('{"nope": 1}')
+        cope.private_dir(cope.HOME)
+        cope.SETTINGS.write_text('{"nope": 1}')
         self.write([user('hi'), asst('a', 960000)])
         self.assertEqual(self.hook('tool', hook_event_name='PostToolUse'), '')
-        self.assertIn('unknown setting', relay.ERRORS.read_text())
+        self.assertIn('unknown setting', cope.ERRORS.read_text())
 
     def test_nothing_written_in_plugin_folder(self):
-        self.assertFalse(any(SCRIPTS.glob('__pycache__/relay*')))
+        self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))
 
 if __name__ == '__main__':
     unittest.main()

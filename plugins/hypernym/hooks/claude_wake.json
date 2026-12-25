@@ -1,5 +1,5 @@
 {
-  "description": "Claude Code only (Codex rejects asyncRewake): each added window waits for its Dropship mail in a background hook that wakes it, also right after claude --resume. Context relay (Claude Code only, off until `hypernym relay on`): carries the end of the conversation across a compaction and runs the pilot's compact and initiation messages.",
+  "description": "Claude Code only (Codex rejects asyncRewake): each added window waits for its Dropship mail in a background hook that wakes it, also right after claude --resume. Cope (Claude Code only, off until `hypernym cope on`): carries the end of the conversation across a compaction and runs the pilot's compact and initiation messages.",
   "hooks": {
     "SessionStart": [
       {
@@ -16,8 +16,8 @@
           {
             "type": "command",
             "timeout": 10,
-            "statusMessage": "Hypernym: context relay",
-            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/relay_hook.py\" start"
+            "statusMessage": "Hypernym: cope",
+            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/cope_hook.py\" start"
           }
         ]
       }
@@ -37,8 +37,8 @@
           {
             "type": "command",
             "timeout": 10,
-            "statusMessage": "Hypernym: context relay",
-            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/relay_hook.py\" stop"
+            "statusMessage": "Hypernym: cope",
+            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/cope_hook.py\" stop"
           }
         ]
       }
@@ -49,8 +49,8 @@
           {
             "type": "command",
             "timeout": 10,
-            "statusMessage": "Hypernym: context relay",
-            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/relay_hook.py\" prompt"
+            "statusMessage": "Hypernym: cope",
+            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/cope_hook.py\" prompt"
           }
         ]
       }
@@ -61,8 +61,8 @@
           {
             "type": "command",
             "timeout": 10,
-            "statusMessage": "Hypernym: context relay",
-            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/relay_hook.py\" tool"
+            "statusMessage": "Hypernym: cope",
+            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/cope_hook.py\" tool"
           }
         ]
       }
@@ -74,8 +74,8 @@
           {
             "type": "command",
             "timeout": 60,
-            "statusMessage": "Hypernym: context relay",
-            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/relay_hook.py\" precompact"
+            "statusMessage": "Hypernym: cope",
+            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/cope_hook.py\" precompact"
           }
         ]
       }
