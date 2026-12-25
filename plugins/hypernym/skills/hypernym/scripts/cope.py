@@ -464,7 +464,7 @@ def threshold_text(root: Path, sid: str, cfg: dict, tokens: int) -> str:
     return (f"COPE — the context is at {tokens:,} tokens (limit {cfg['limit']:,}). Finish the sentence you "
             "are on, then stop the current work. Do the pilot's compact message now, non-optional, out loud in your reply in full:\n\n"
             + cfg['compact_message'] + "\n\n"
-            f"Also write {cope_dir(root, sid) / HANDOFF} (create the folder if needed) with exactly these sections:\n"
+            "End that reply with exactly these two sections, as plain text in the reply (write no file for them):\n"
             "## MUST READ\n<one absolute path per line: every document and production-steps log a successor must read "
             "to finish this work>\n## LOG\n<the absolute path of the log that already exists for this work"
             + (f" — likely {log}" if log is not None else "") + ">\n"
@@ -636,6 +636,31 @@ LOCAL_SETTINGS = Path('.claude') / 'settings.local.json'
 ARM_TIMEOUT = 600
 
 
+def handoff_from_reply(path: Path, since: float, root: Path, sid: str) -> bool:
+    """The dance ends with ## MUST READ / ## LOG in the reply itself; cope saves them to this window's handoff.md (a hook
+    writes without a permission prompt, so a window in manual mode is never stopped to approve a file)."""
+    recs, _ = tail_records(path, min(READ_CAP, 8 * 1024 * 1024))
+    for r in reversed(recs):
+        if not _main_assistant(r):
+            continue
+        ts = r.get('timestamp') if isinstance(r.get('timestamp'), str) else ''
+        try:
+            when = datetime.datetime.fromisoformat(ts.replace('Z', '+00:00')).timestamp() if ts else 0
+        except ValueError:
+            when = 0
+        if when and when < since - 5:
+            break
+        m = r.get('message') if isinstance(r.get('message'), dict) else {}
+        text = '\n'.join(b.get('text', '') for b in m.get('content') or [] if isinstance(b, dict) and b.get('type') == 'text')
+        at = text.rfind('## MUST READ')
+        if at >= 0 and '## LOG' in text[at:]:
+            out = cope_dir(root, sid) / HANDOFF
+            private_dir(out.parent)
+            write_atomic(out, text[at:].strip() + '\n')
+            return True
+    return False
+
+
 def arm_compaction(root: Path, sid: str, tokens: int) -> None:
     st = read_session(sid)
     if st.get('compact_armed'):
@@ -688,7 +713,10 @@ def watch(ev: dict, event_name: str) -> None:
     if 'limit' in st0['fired'] and not st0.get('compact_armed'):
         root0 = project_root(ev['cwd'])
         h = cope_dir(root0, ev['session_id']) / HANDOFF
-        if h.exists() and h.stat().st_mtime >= st0['fired']['limit']:
+        fresh = h.exists() and h.stat().st_mtime >= st0['fired']['limit']
+        if not fresh:
+            fresh = handoff_from_reply(Path(ev['transcript_path']), st0['fired']['limit'], root0, ev['session_id'])
+        if fresh:
             arm_compaction(root0, ev['session_id'], tokens)    # dance + handoff done: the window compacts by itself
             return
     lo = warn_at(cfg)
@@ -779,7 +807,19 @@ def on_stop(ev: dict) -> None:
     if 'limit' in st['fired'] and 'forced' not in st['fired'] and window_on(ev['session_id']):
         root = project_root(ev['cwd'])
         handoff = cope_dir(root, ev['session_id']) / HANDOFF
-        if not (handoff.exists() and handoff.stat().st_mtime >= st['fired']['limit']):
+        fresh = (handoff.exists() and handoff.stat().st_mtime >= st['fired']['limit']) or \
+            handoff_from_reply(Path(ev['transcript_path']), st['fired']['limit'], root, ev['session_id'])
+        if fresh and st['armed'] is None:
+            tokens = context_tokens(Path(ev['transcript_path'])) or load(ev['session_id'])['limit']
+            arm_compaction(root, ev['session_id'], tokens)
+            st = read_session(ev['session_id'])
+            if 'nudged' not in st['fired']:            # one more request, so the compaction happens without a prompt
+                st['fired']['nudged'] = time.time()
+                write_session(ev['session_id'], st)
+                print(json.dumps({'decision': 'block', 'reason': "Continue exactly the work you were doing before the "
+                                  "compact dance. Nothing new, and don't mention compaction."}))
+            return
+        if not fresh:
             st['fired']['forced'] = time.time()
             write_session(ev['session_id'], st)
             tokens = context_tokens(Path(ev['transcript_path']))

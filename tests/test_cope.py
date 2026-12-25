@@ -1,6 +1,9 @@
 """Cope: every hook through its real entry point (stdin JSON → stdout), on fixture transcripts.
 HOME and DROPSHIP_HOME point at a temp dir BEFORE anything is imported, so nothing touches the real ~/.hypernym."""
 import json
+import time
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -145,7 +148,8 @@ class Relay(unittest.TestCase):
                      result('\n'.join(f'out {i}.{j}' for j in range(20)))]
         self.write(recs)
         out = json.loads(self.hook('prompt', prompt='x', hook_event_name='UserPromptSubmit'))   # limit fires
-        self.assertIn(str(self.wdir() / 'handoff.md'), out['hookSpecificOutput']['additionalContext'])
+        self.assertIn('## MUST READ', out['hookSpecificOutput']['additionalContext'])
+        self.assertIn('write no file', out['hookSpecificOutput']['additionalContext'], 'the handoff goes in the reply')
         self.wdir().mkdir(parents=True, exist_ok=True)
         (self.wdir() / 'handoff.md').write_text(
             '## MUST READ\n- CLAUDE.md\n## LOG\n__production_steps/2026_12_24_relay.md\n')
@@ -242,7 +246,9 @@ class Relay(unittest.TestCase):
         cope.write_session(self.sid, st)
         self.wdir().mkdir(parents=True, exist_ok=True)
         (self.wdir() / 'handoff.md').write_text('## MUST READ\n- CLAUDE.md\n')
-        self.assertEqual(self.hook('stop', hook_event_name='Stop'), '')                   # danced: nothing
+        out = json.loads(self.hook('stop', hook_event_name='Stop'))                       # danced: armed, one nudge
+        self.assertIn('Continue exactly the work', out['reason'])
+        self.assertEqual(self.hook('stop', hook_event_name='Stop'), '')                   # and only one
 
     def test_codex_and_kill_switch_are_silent(self):
         self.say('hypernym cope on')
@@ -304,6 +310,24 @@ class Relay(unittest.TestCase):
         cope.disarm_compaction(sid)                                     # (on_precompact does this first)
         self.assertEqual(local.read_text(), original, 'put back byte for byte')
         self.assertIsNone(cope.read_session(sid)['compact_armed'])
+
+    def test_the_handoff_comes_from_the_reply_so_nothing_asks_permission(self):
+        root, sid = self.proj, self.sid
+        cope.command({'prompt': 'hypernym cope on 100k 4k', 'session_id': sid, 'cwd': str(root), 'transcript_path': ''})
+        self.write([user('hi'), asst('a', 120000)])
+        ev = {'session_id': sid, 'cwd': str(root), 'transcript_path': str(self.tp)}
+        cope.watch(ev, 'PostToolUse')                                   # the limit: the dance is asked for
+        time.sleep(0.01)
+        dance = 'Where I am from... the dance.\n\n## MUST READ\n/abs/doc.md\n## LOG\n/abs/log.md'
+        now = dict(asst(dance, 121000), timestamp=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+        self.write([user('hi'), asst('a', 120000), now])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cope.on_stop(dict(ev, hook_event_name='Stop'))
+        self.assertIn('/abs/doc.md', (cope.cope_dir(root, sid) / cope.HANDOFF).read_text(), 'saved by cope, not by a tool')
+        self.assertTrue(cope.read_session(sid)['compact_armed'], 'armed')
+        self.assertIn('Continue exactly the work', json.loads(out.getvalue())['reason'], 'one nudge so it compacts')
+        cope.disarm_compaction(sid)
 
     def test_no_settings_file_before_means_none_after_and_a_stale_arm_is_undone(self):
         root, sid = self.proj, self.sid
