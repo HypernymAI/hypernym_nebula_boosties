@@ -60,7 +60,7 @@ class Relay(unittest.TestCase):
         self.sid = 'sess-' + self.d.name
         self.env = {k: v for k, v in os.environ.items() if k not in ('PLUGIN_ROOT', 'HYPERNYM_COPE')}
         self.env['CLAUDE_PROJECT_DIR'] = str(self.proj)
-        for f in (cope.SETTINGS, cope.CLAUDE_BEFORE, cope.CLAUDE_SETTINGS):
+        for f in (cope.SETTINGS,):
             if f.exists():
                 f.unlink()
 
@@ -76,8 +76,8 @@ class Relay(unittest.TestCase):
         self.assertEqual((p.returncode, p.stderr), (0, ''))
         return p.stdout.strip()
 
-    def say(self, prompt):
-        out = self.hook('prompt', prompt=prompt, hook_event_name='UserPromptSubmit')
+    def say(self, prompt, sid=None):
+        out = self.hook('prompt', prompt=prompt, hook_event_name='UserPromptSubmit', **({'session_id': sid} if sid else {}))
         return json.loads(out)['hookSpecificOutput']['additionalContext'] if out else ''
 
     def local(self):
@@ -110,7 +110,7 @@ class Relay(unittest.TestCase):
         self.assertEqual(s['exhaustion_statement'], 'Wrap it up, {tokens} used.')
         for p in ('please hypernym cope on', 'He said "hypernym cope off"', 'hypernym cope on\nthen rm -rf'):
             self.assertNotIn('hypernym-cope', self.hook('prompt', prompt=p, hook_event_name='UserPromptSubmit'))
-        self.assertTrue(json.loads(cope.SETTINGS.read_text())['enabled'])
+        self.assertTrue(cope.window_on(self.sid))
 
     def test_bands_once_and_no_block(self):
         self.say('hypernym cope on')
@@ -185,6 +185,7 @@ class Relay(unittest.TestCase):
         b.write_text(json.dumps(user('window B secret')) + '\n' + json.dumps(asst('b', 1000)) + '\n')
         self.hook('precompact', trigger='manual', hook_event_name='PreCompact')
         self.tp = b
+        self.say('hypernym cope on', sid='B')
         self.hook('precompact', trigger='manual', hook_event_name='PreCompact', session_id='B')
         self.assertIn('window A secret', (self.wdir() / 'snapshot.md').read_text())
         self.assertNotIn('window B', (self.wdir() / 'snapshot.md').read_text())
@@ -208,48 +209,24 @@ class Relay(unittest.TestCase):
         self.assertIn('did not happen before this compaction', ctx)
         self.assertIn('Compact Dance', ctx)
 
-    def test_on_switches_claude_autocompact_and_off_puts_it_back(self):
-        cs = Path(os.environ['HOME']) / '.claude' / 'settings.json'
-        cs.parent.mkdir(parents=True, exist_ok=True)
-        self.write([user('hi'), asst('a', 1000)])
-        originals = [
-            '{\n    "theme":"dark",   "autoCompactEnabled": false,\n    "permissions": {"allow": ["Bash(ls:*)"]},\n'
-            '    "statusLine": {"type": "command", "command": "x"}\n}\n',
-            '{\n  "zeta": 1,\n  "alpha": {"nested": [1, 2]}\n}',
-            '{}\n']
-        for original in originals:
-            cs.write_text(original)
-            self.assertIn('ON for ALL your Claude windows (window 1M', self.say('hypernym cope on'))
-            on = cs.read_text()
-            d = json.loads(on)
-            self.assertEqual((d['autoCompactEnabled'], d['autoCompactWindow']), (True, 1000000))
-            other = {k: v for k, v in d.items() if k not in cope.AC_KEYS}
-            self.assertEqual(other, {k: v for k, v in json.loads(original).items() if k not in cope.AC_KEYS})
-            for line in original.splitlines():                                         # every other line untouched
-                if 'autoCompact' not in line and line.strip() not in ('{}', ''):
-                    self.assertIn(line.split('"autoCompactEnabled"')[0], on)
-            self.say('hypernym cope limit 52k')
-            self.assertEqual(json.loads(cs.read_text())['autoCompactWindow'], 152000)
-            self.say('hypernym cope off')
-            self.assertEqual(json.loads(cs.read_text()), json.loads(original))
-            if original != '{}\n':
-                self.assertEqual(cs.read_text(), original)                              # byte for byte
-            self.say('hypernym cope limit 900k')
-
-    def test_off_leaves_a_hand_edited_file_alone(self):
+    def test_on_is_per_window_and_no_settings_file_is_touched(self):
         cs = Path(os.environ['HOME']) / '.claude' / 'settings.json'
         cs.parent.mkdir(parents=True, exist_ok=True)
         cs.write_text('{\n  "autoCompactEnabled": false\n}\n')
-        self.write([user('hi'), asst('a', 1000)])
-        self.say('hypernym cope on')
-        cs.write_text(cs.read_text().replace('1000000', '700000'))                         # the pilot changed it
-        self.assertIn('left as it is', self.say('hypernym cope off'))
-        self.assertEqual(json.loads(cs.read_text())['autoCompactWindow'], 700000)
-        cs.write_text('{\n  "autoCompactEnabled": false\n}\n')
-        self.say('hypernym cope on')
-        self.say('hypernym cope on')                                                     # twice: before stays the real one
-        self.say('hypernym cope off')
-        self.assertEqual(cs.read_text(), '{\n  "autoCompactEnabled": false\n}\n')
+        self.write([user('hi'), asst('a', 960000)])
+        on = self.say('hypernym cope on')
+        self.assertIn('ON for this window only', on)
+        self.assertIn("claude --settings '{\"autoCompactEnabled\": true, \"autoCompactWindow\": 1000000}'", on)
+        self.assertIn('OFF', self.say('hypernym cope status', sid='other-window'))
+        ev = lambda sid: self.hook('tool', hook_event_name='PostToolUse', session_id=sid)
+        self.assertEqual(ev('other-window'), '')                                          # another window: nothing
+        self.assertIn('960,000', ev(self.sid))
+        self.assertEqual(self.hook('precompact', trigger='auto', hook_event_name='PreCompact', session_id='other-window'), '')
+        self.assertIn('OFF for this window', self.say('hypernym cope off'))
+        self.write([asst('b', 990000)], 'a')
+        self.assertEqual(ev(self.sid), '')
+        self.assertEqual(cs.read_text(), '{\n  "autoCompactEnabled": false\n}\n')        # never touched
+        self.assertFalse((Path(os.environ['HOME']) / '.hypernym' / 'cope' / 'claude_settings_before.json').exists())
 
     def test_stop_sends_it_back_to_dance_once(self):
         self.say('hypernym cope on')
@@ -278,13 +255,14 @@ class Relay(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, '', ''))
         self.assertEqual(self.hook('prompt', env={**self.env, 'HYPERNYM_COPE': '0'}, prompt='hypernym cope off',
                                    hook_event_name='UserPromptSubmit'), '')
-        self.assertTrue(json.loads(cope.SETTINGS.read_text())['enabled'])
+        self.assertTrue(cope.window_on(self.sid))
         self.assertIn('960,000', json.loads(self.hook('tool', hook_event_name='PostToolUse'))['hookSpecificOutput']['additionalContext'])
 
     def test_bad_input_and_errors_exit_quietly(self):
         for stdin in ('broken', '[]', '{}'):
             p = subprocess.run([sys.executable, str(HOOK), 'tool'], input=stdin, capture_output=True, text=True, env=self.env)
             self.assertEqual((p.returncode, p.stdout, p.stderr), (0, '', ''))
+        self.say('hypernym cope on')
         cope.private_dir(cope.HOME)
         cope.SETTINGS.write_text('{"nope": 1}')
         self.write([user('hi'), asst('a', 960000)])

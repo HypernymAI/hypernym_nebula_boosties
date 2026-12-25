@@ -6,8 +6,9 @@ compact message at the limit and her initiation message on the restart.
   limit (default 900,000 tokens)   → the work halts for the pilot's COMPACT MESSAGE (the compact dance), once;
                                      Claude writes this window's handoff.md (MUST READ + LOG), then returns to the
                                      work it was doing; if it ends its turn without dancing, Stop sends it back (once)
-  limit + 100k (auto-compact win.) → Claude Code compacts BY ITSELF (cope sets autoCompactWindow; no hook can start
-                                     a compaction), so the pilot never types /compact
+  auto-compact (window limit+100k) → Claude Code compacts BY ITSELF in a window LAUNCHED with auto-compact on
+                                     (`claude --settings ...`; no hook can start a compaction). Cope never edits any
+                                     settings file: everything is per window.
   warn range (limit-50k → limit)   → her exhaustion statement, once (10% below a limit under 500k)
   PreCompact (manual | auto)       → the last `carry` tokens of the conversation → this window's snapshot.md; the
                                      compact message also goes to the summary
@@ -21,7 +22,7 @@ block): one window's conversation never reaches another. The carried tail is a f
 "read ```{context}```"); ~4k tokens is one Read.
 
 Typed commands (UserPromptSubmit, pass-through, never a block):
-  hypernym cope on | off | status | limit 900k | warn 850k | carry 4k | read 400 | read 400/1200 | statement <text>
+  (per window) hypernym cope on | off | status | limit 900k | warn 850k | carry 4k | read 400 | read 400/1200 | statement <text>
 Settings: ~/.hypernym/cope/settings.json. State: ~/.hypernym/cope/. Kill switch: HYPERNYM_COPE=0.
 Never writes inside the plugin folder. Every transcript read is bounded.
 """
@@ -39,11 +40,6 @@ HOME = Path(os.environ['COPE_HOME']) if 'COPE_HOME' in os.environ else Path.home
 SETTINGS = HOME / 'settings.json'
 SESSIONS = HOME / 'sessions'
 ERRORS = HOME / 'errors.log'
-# Claude Code's own user settings: cope switches its auto-compact on at limit + gap, so the compaction happens by
-# itself (no hook can start one — code.claude.com/docs/en/hooks). The values cope replaced are kept and put back on off.
-CLAUDE_SETTINGS = (Path(os.environ['COPE_CLAUDE_SETTINGS']) if 'COPE_CLAUDE_SETTINGS' in os.environ
-                   else Path.home() / '.claude' / 'settings.json')
-CLAUDE_BEFORE = HOME / 'claude_settings_before.json'
 PROJECT_REL = Path('.hypernym') / 'cope'
 SNAPSHOT = 'snapshot.md'
 HANDOFF = 'handoff.md'
@@ -74,7 +70,7 @@ INITIATION_MESSAGE = (
 EXHAUSTION_STATEMENT = (
     "Context is at {tokens} tokens; the compact dance comes at {limit}. Start no new task and make no large reads.")
 
-DEFAULTS = {'enabled': False, 'limit': 900000, 'warn': None, 'carry': 4000, 'read_head': 400, 'read_tail': 400,
+DEFAULTS = {'limit': 900000, 'warn': None, 'carry': 4000, 'read_head': 400, 'read_tail': 400,
             'compact_message': COMPACT_MESSAGE, 'initiation_message': INITIATION_MESSAGE,
             'exhaustion_statement': EXHAUSTION_STATEMENT, 'docs': ['CLAUDE.md']}
 INT_KEYS = ('limit', 'carry', 'read_head', 'read_tail')
@@ -125,8 +121,6 @@ def validate(u: dict) -> None:
     for k in STR_KEYS:
         if k in u and not isinstance(u[k], str):
             raise ValueError(f"{SETTINGS}: {k} must be text")
-    if 'enabled' in u and not isinstance(u['enabled'], bool):
-        raise ValueError(f"{SETTINGS}: enabled must be true or false")
     if 'docs' in u and not (isinstance(u['docs'], list) and all(isinstance(x, str) and x for x in u['docs'])):
         raise ValueError(f"{SETTINGS}: docs must be a list of paths")
 
@@ -162,73 +156,11 @@ def warn_at(cfg: dict) -> int:
 
 
 def compact_at(cfg: dict) -> int:
-    """Claude Code's auto-compact window: 100k above the limit, at least 100k. Claude Code compacts ~33k BEFORE its
+    """The auto-compact window a cope window is LAUNCHED with (cope never edits Claude Code's settings files; the pilot's
+    auto-compact stays exactly as she set it everywhere else): 100k above the limit, at least 100k. Claude Code compacts ~33k BEFORE its
     window (measured 2026-12-24: window 100k → compacted at 58k after a 28k read; status line "until auto-compact" at
     ~67k), so the dance at the limit has ~67k of room, more than one capped 25k read. 900k → 1M (the model's cap)."""
     return max(100000, cfg['limit'] + 100000)
-
-
-AC_KEYS = ('autoCompactEnabled', 'autoCompactWindow')
-
-
-def _set_key(text: str, key: str, value) -> str:
-    """Change ONE top-level key in a JSON settings file as text, so every other byte of the pilot's file stays exactly
-    as it was. value None removes the key (and its comma). Raises when the key's spot cannot be found safely."""
-    lit = json.dumps(value) if value is not None else None
-    pat = re.compile(r'(\n?[ \t]*)"' + re.escape(key) + r'"[ \t]*:[ \t]*(true|false|null|-?\d+(?:\.\d+)?)([ \t]*,?)')
-    m = pat.search(text)
-    if m:
-        if lit is not None:
-            return text[:m.start(2)] + lit + text[m.end(2):]
-        start, end = m.start(), m.end()
-        if not m.group(3).strip():                           # last key: take the comma before it instead
-            before = text[:start].rstrip()
-            if before.endswith(','):
-                start = len(before) - 1
-        return text[:start] + text[end:]
-    if lit is None:
-        return text
-    i = text.index('{')
-    rest = text[i + 1:]
-    m2 = re.match(r'(\s*)', rest)
-    indent = m2.group(1).split('\n')[-1] if '\n' in m2.group(1) else '  '
-    empty = rest.strip().startswith('}')
-    return text[:i + 1] + f'\n{indent}"{key}": {lit}' + ('' if empty else ',') + (rest if not empty else '\n' + rest.lstrip())
-
-
-def apply_autocompact(on: bool, cfg: dict) -> str:
-    """Switch Claude Code's own auto-compact to compact_at(cfg) (on) or put back what was there before (off).
-    Only those two keys change; the rest of ~/.claude/settings.json is left byte for byte."""
-    text = CLAUDE_SETTINGS.read_text() if CLAUDE_SETTINGS.exists() else '{}\n'
-    cur = json.loads(text)
-    mine = {k: cur[k] for k in AC_KEYS if k in cur}
-    rec = json.loads(CLAUDE_BEFORE.read_text()) if CLAUDE_BEFORE.exists() else None
-    ours = rec is not None and mine == rec['wrote']        # the file still holds exactly what cope wrote
-    if on:
-        want = {'autoCompactEnabled': True, 'autoCompactWindow': compact_at(cfg)}
-        before = rec['before'] if ours else mine            # never trust a before-file the file no longer matches
-        private_dir(HOME)
-        write_atomic(CLAUDE_BEFORE, json.dumps({'before': before, 'wrote': want}) + '\n')
-        new = _set_key(_set_key(text, 'autoCompactEnabled', True), 'autoCompactWindow', compact_at(cfg))
-    else:
-        if rec is None:
-            return ''
-        CLAUDE_BEFORE.unlink()
-        if not ours:
-            return (f"Claude Code auto-compact: left as it is — {CLAUDE_SETTINGS} was changed since cope switched it on.")
-        new = text
-        for k in AC_KEYS:
-            new = _set_key(new, k, rec['before'][k] if k in rec['before'] else None)
-    out = json.loads(new)                                     # must still parse, and only our two keys may differ
-    if {k: v for k, v in out.items() if k not in AC_KEYS} != {k: v for k, v in cur.items() if k not in AC_KEYS}:
-        raise ValueError(f"cope would have changed more than auto-compact in {CLAUDE_SETTINGS}; left it alone")
-    if new != text:
-        mode = CLAUDE_SETTINGS.stat().st_mode & 0o777 if CLAUDE_SETTINGS.exists() else 0o644
-        write_atomic(CLAUDE_SETTINGS, new, mode)
-    return (f"Claude Code auto-compact is now ON for ALL your Claude windows (window {kfmt(compact_at(cfg))} tokens; only "
-            f"autoCompactEnabled and autoCompactWindow changed in {CLAUDE_SETTINGS}); new windows pick it up. "
-            "`hypernym cope off` puts both back." if on
-            else f"Claude Code auto-compact: put back exactly as it was ({CLAUDE_SETTINGS}).")
 
 
 def session_file(sid: str) -> Path:
@@ -238,8 +170,18 @@ def session_file(sid: str) -> Path:
 def read_session(sid: str) -> dict:
     f = session_file(sid)
     if not f.exists():
-        return {'fired': {}, 'armed': None, 'consumed': False}
+        return {'on': False, 'fired': {}, 'armed': None, 'consumed': False}
     return json.loads(f.read_text())
+
+
+def window_on(sid: str) -> bool:
+    """Cope is switched on PER WINDOW (`hypernym cope on` in that window); nothing is global."""
+    st = read_session(sid)
+    return 'on' in st and st['on'] is True
+
+
+def launch_line(cfg: dict) -> str:
+    return ("claude --settings '{\"autoCompactEnabled\": true, \"autoCompactWindow\": %d}'" % compact_at(cfg))
 
 
 def write_session(sid: str, st: dict) -> None:
@@ -511,8 +453,8 @@ def threshold_text(root: Path, sid: str, cfg: dict, tokens: int) -> str:
             "## MUST READ\n<one absolute path per line: every document and production-steps log a successor must read "
             "to finish this work>\n## LOG\n<the absolute path of the log that already exists for this work"
             + (f" — likely {log}" if log is not None else "") + ">\n"
-            "Then go back to exactly the work you were doing before this message: nothing new. Claude Code compacts "
-            "this conversation by itself; never mention, ask for or wait for compaction.")
+            "Then go back to exactly the work you were doing before this message: nothing new. Never mention, ask for "
+            "or wait for compaction.")
 
 
 def initiation_text(root: Path, sid: str, cfg: dict, armed: dict, danced: bool) -> str:
@@ -569,15 +511,17 @@ def status_text(cfg: dict, event: dict) -> str:
     tokens = None
     if 'transcript_path' in event and isinstance(event['transcript_path'], str):
         tokens = context_tokens(Path(event['transcript_path']))
-    lines = [f"Hypernym cope: {'ON' if cfg['enabled'] else 'OFF'}"
+    on = 'session_id' in event and window_on(event['session_id'])
+    lines = [f"Hypernym cope, THIS window: {'ON' if on else 'OFF'}"
              + ('  (HYPERNYM_COPE=0: switched off by the environment)' if killed() else ''),
-             f"  limit   {kfmt(cfg['limit'])} tokens: the compact message",
+             f"  limit   {kfmt(cfg['limit'])} tokens: the work halts for the compact message",
              f"  warn    {kfmt(warn_at(cfg))} tokens: the exhaustion statement",
-             f"  compact {kfmt(compact_at(cfg))} window: Claude Code compacts by itself a little before it, then the "
-             "initiation message",
              f"  carry   {kfmt(cfg['carry'])} tokens of the conversation's end into the restart",
              f"  read    first {cfg['read_head']} and last {cfg['read_tail']} lines of each must-read doc",
              f"  this window: {('%s tokens' % format(tokens, ',')) if tokens is not None else 'no count yet'}",
+             "  Claude Code compacts by itself only in a window started with auto-compact on (no hook can start a",
+             "  compaction, and cope never changes your settings files). Start a cope window with:",
+             "    " + launch_line(cfg),
              f"  settings: {SETTINGS}"]
     return '\n'.join(lines)
 
@@ -596,21 +540,22 @@ def command(event: dict):
         if word in ('', 'status'):
             return status_text(load(), event)
         if word == 'on':
-            cfg = save({'enabled': True})
-            return "Cope is ON.\n" + apply_autocompact(True, cfg) + "\n" + status_text(cfg, event)
+            st = read_session(event['session_id'])
+            st['on'] = True
+            write_session(event['session_id'], st)
+            return "Cope is ON for this window only.\n" + status_text(load(), event)
         if word == 'off':
-            cfg = save({'enabled': False})
-            note = apply_autocompact(False, cfg)
-            return "Cope is OFF (nothing is watched or carried).\n" + (note + "\n" if note else '') + status_text(cfg, event)
+            st = read_session(event['session_id'])
+            st['on'] = False
+            write_session(event['session_id'], st)
+            return "Cope is OFF for this window (nothing is watched or carried here).\n" + status_text(load(), event)
         if word == 'limit':
             n = parse_tokens(rest)
             cfg = load()
             ch = {'limit': n}
             if cfg['warn'] is not None and cfg['warn'] >= n:
                 ch['warn'] = None
-            cfg = save(ch)
-            note = apply_autocompact(True, cfg) + "\n" if cfg['enabled'] else ''
-            return f"Limit set to {kfmt(n)} tokens.\n" + note + status_text(cfg, event)
+            return f"Limit set to {kfmt(n)} tokens.\n" + status_text(save(ch), event)
         if word == 'warn':
             n = None if rest.strip().lower() in ('auto', 'default') else parse_tokens(rest)
             return "Warn point set.\n" + status_text(save({'warn': n}), event)
@@ -659,9 +604,9 @@ def on_prompt(ev: dict) -> None:
 
 
 def watch(ev: dict, event_name: str) -> None:
-    cfg = load()
-    if not cfg['enabled']:
+    if not session_file(ev['session_id']).exists() or not window_on(ev['session_id']):
         return
+    cfg = load()
     tokens = context_tokens(Path(ev['transcript_path']))
     if tokens is None:
         return
@@ -684,9 +629,9 @@ def watch(ev: dict, event_name: str) -> None:
 
 
 def on_precompact(ev: dict) -> None:
-    cfg = load()
-    if not cfg['enabled']:
+    if not session_file(ev['session_id']).exists() or not window_on(ev['session_id']):
         return
+    cfg = load()
     root = project_root(ev['cwd'])
     path = Path(ev['transcript_path'])
     lines = carry_tail(path, cfg['carry'])
@@ -708,7 +653,7 @@ def on_precompact(ev: dict) -> None:
     handoff = d / HANDOFF
     if danced and handoff.exists():
         danced = handoff.stat().st_mtime >= st['fired']['limit']
-    st.update({'fired': {}, 'consumed': False,
+    st.update({'on': True, 'fired': {}, 'consumed': False,
                'armed': {'root': str(root), 'snapshot': str(snap), 'lines': len(lines), 'carry': cfg['carry'],
                          'tokens_carried': sum(len(x) + 1 for x in lines) // CHARS_PER_TOKEN,
                          'at': time.time(), 'tokens': tokens, 'trigger': trigger, 'danced': danced}})
@@ -725,7 +670,7 @@ def on_start(ev: dict) -> None:
         return
     cfg = load()
     st = read_session(ev['session_id'])
-    if not cfg['enabled'] or st['armed'] is None or st['consumed']:
+    if not window_on(ev['session_id']) or st['armed'] is None or st['consumed']:
         return
     armed = st['armed']
     root = Path(armed['root'])
@@ -740,7 +685,7 @@ def on_stop(ev: dict) -> None:
     if not session_file(ev['session_id']).exists():
         return
     st = read_session(ev['session_id'])
-    if 'limit' in st['fired'] and 'forced' not in st['fired'] and load()['enabled']:
+    if 'limit' in st['fired'] and 'forced' not in st['fired'] and window_on(ev['session_id']):
         root = project_root(ev['cwd'])
         handoff = cope_dir(root, ev['session_id']) / HANDOFF
         if not (handoff.exists() and handoff.stat().st_mtime >= st['fired']['limit']):
