@@ -9,7 +9,6 @@ compact message at the limit and her initiation message on the restart.
   auto-compact (window limit+100k) → Claude Code compacts BY ITSELF in a window LAUNCHED with auto-compact on
                                      (`claude --settings ...`; no hook can start a compaction). Cope never edits any
                                      settings file: everything is per window.
-  warn range (limit-50k → limit)   → her exhaustion statement, once (10% below a limit under 500k)
   PreCompact (manual | auto)       → the last `carry` tokens of the conversation → this window's snapshot.md; the
                                      compact message also goes to the summary
   SessionStart(compact)            → her INITIATION MESSAGE with {context} = that snapshot (Read in full), plus the
@@ -22,7 +21,8 @@ block): one window's conversation never reaches another. The carried tail is a f
 "read ```{context}```"); ~4k tokens is one Read.
 
 Typed commands (UserPromptSubmit, pass-through, never a block):
-  (per window) hypernym cope on | off | status | limit 900k | warn 850k | carry 4k | read 400 | read 400/1200 | statement <text>
+  (per window) hypernym cope on 920k 4k | off | status | limit 920k | carry 4k | read 400/1200
+  (nothing happens before the limit: no warning, no statement — the limit is the one point)
 Settings: ~/.hypernym/cope/settings.json. State: ~/.hypernym/cope/. Kill switch: HYPERNYM_COPE=0.
 Never writes inside the plugin folder. Every transcript read is bounded.
 """
@@ -163,11 +163,6 @@ def save(changes: dict) -> dict:
     private_dir(HOME)
     write_atomic(SETTINGS, json.dumps(u, indent=1) + '\n')
     return load()
-
-
-def warn_at(cfg: dict) -> int:
-    """An explicit warn point, else 50k below the limit — or 10% below it for a small limit (52k → 46.8k, not 2k)."""
-    return cfg['warn'] if cfg['warn'] is not None else cfg['limit'] - min(50000, cfg['limit'] // 10)
 
 
 def compact_at(cfg: dict) -> int:
@@ -530,7 +525,6 @@ def status_text(cfg: dict, event: dict) -> str:
     lines = [f"Hypernym cope, THIS window: {'ON' if on else 'OFF'}"
              + ('  (HYPERNYM_COPE=0: switched off by the environment)' if killed() else ''),
              f"  limit   {kfmt(cfg['limit'])} tokens: the work halts for the compact message",
-             f"  warn    {kfmt(warn_at(cfg))} tokens: the exhaustion statement",
              f"  carry   {kfmt(cfg['carry'])} tokens of the conversation's end into the restart",
              f"  read    first {cfg['read_head']} and last {cfg['read_tail']} lines of each must-read doc",
              f"  this window: {('%s tokens' % format(tokens, ',')) if tokens is not None else 'no count yet'}",
@@ -544,10 +538,9 @@ USAGE = (('on', 'on 920k 4k', 'switch cope on for THIS window (limit, then carry
          ('off', 'off', 'switch cope off for this window'),
          ('status', 'status', "show this window's settings and token count"),
          ('limit', 'limit 900k', 'where the work stops for the compact dance'),
-         ('warn', 'warn 850k', 'where the exhaustion statement is said (or: warn auto)'),
          ('carry', 'carry 4k', "how much of the conversation's end goes into the restart"),
          ('read', 'read 400/1200', 'first/last lines of each must-read doc'),
-         ('statement', 'statement <text>', 'the exhaustion statement'))
+        )
 
 
 def _is_tokens(x: str) -> bool:
@@ -620,14 +613,8 @@ def command(event: dict):
             return "Cope is OFF for this window (nothing is watched or carried here).\n" + status_text(load(event['session_id']), event)
         if word == 'limit':
             n = parse_tokens(rest)
-            cfg = load(event['session_id'])
             ch = {'limit': n}
-            if cfg['warn'] is not None and cfg['warn'] >= n:
-                ch['warn'] = None
             return f"Limit set to {kfmt(n)} tokens.\n" + status_text(save_window(event['session_id'], ch), event)
-        if word == 'warn':
-            n = None if rest.strip().lower() in ('auto', 'default') else parse_tokens(rest)
-            return "Warn point set.\n" + status_text(save_window(event['session_id'], {'warn': n}), event)
         if word == 'carry':
             n = parse_tokens(rest)
             return f"Carry set to {kfmt(n)} tokens.\n" + status_text(save_window(event['session_id'], {'carry': n}), event)
@@ -638,12 +625,6 @@ def command(event: dict):
             head, tail = int(nums[0]), int(nums[-1])
             return f"Read set to first {head} / last {tail} lines.\n" + status_text(
                 save_window(event['session_id'], {'read_head': head, 'read_tail': tail}), event)
-        if word == 'statement':
-            rest = re.split(r'\bstatement\b', event['prompt'], maxsplit=1, flags=re.IGNORECASE)[1]   # keep its punctuation
-            if not rest.strip():
-                raise ValueError("statement needs the text, e.g. hypernym cope statement Wrap up, we're nearly full.")
-            save_window(event['session_id'], {'exhaustion_statement': rest.strip()})
-            return "Exhaustion statement set to:\n  " + rest.strip()
         return suggest(word, rest)
     except ValueError as e:
         return f"Cope: {e}"
@@ -764,22 +745,17 @@ def watch(ev: dict, event_name: str) -> None:
         if fresh:
             arm_compaction(root0, ev['session_id'], tokens)    # dance + handoff done: the window compacts by itself
             return
-    lo = warn_at(cfg)
-    band = 'limit' if tokens >= cfg['limit'] else ('warn' if tokens >= lo else None)
-    if band is None:
-        return
+    if tokens < cfg['limit']:
+        return                                           # the limit is the ONE point: nothing is said before it
+    band = 'limit'
     st = read_session(ev['session_id'])
     if band in st['fired']:
         return
     st['fired'][band] = time.time()
     write_session(ev['session_id'], st)
     root = project_root(ev['cwd'])
-    if band == 'warn':
-        emit(event_name, fill(cfg['exhaustion_statement'], tokens=f"{tokens:,}", limit=f"{cfg['limit']:,}"),
-             f"Cope: {kfmt(tokens // 1000 * 1000)} tokens — getting near the {kfmt(cfg['limit'])} limit.")
-    else:
-        emit(event_name, threshold_text(root, ev['session_id'], cfg, tokens),
-             f"Cope: {kfmt(tokens // 1000 * 1000)} tokens — compact dance requested.")
+    emit(event_name, threshold_text(root, ev['session_id'], cfg, tokens),
+         f"Cope: {kfmt(tokens // 1000 * 1000)} tokens — compact dance requested.")
 
 
 def on_precompact(ev: dict) -> None:
