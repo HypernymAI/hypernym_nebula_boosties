@@ -67,8 +67,7 @@ INITIATION_MESSAGE = (
     "read ```{context}``` and then read the documentation's first {head} and last {tail} lines nonoptional, then "
     "chill, and tell me what we're refining here today")
 EXHAUSTION_STATEMENT = (
-    "Context is at {tokens} tokens; the compact dance comes at {limit}. Finish the step you are on cleanly and avoid "
-    "large reads.")
+    "Context is at {tokens} tokens; the compact dance comes at {limit}. Start no new task and make no large reads.")
 
 DEFAULTS = {'enabled': False, 'limit': 900000, 'warn': None, 'carry': 4000, 'read_head': 400, 'read_tail': 400,
             'compact_message': COMPACT_MESSAGE, 'initiation_message': INITIATION_MESSAGE,
@@ -473,13 +472,14 @@ def kfmt(n: int) -> str:
 def threshold_text(root: Path, cfg: dict, tokens: int) -> str:
     log = newest_log(root)
     return (f"COPE — the context is at {tokens:,} tokens (limit {cfg['limit']:,}). Finish the sentence you "
-            "are on. Then the pilot's compact message, non-optional, out loud in your reply in full:\n\n"
+            "are on, then stop the current work. Do the pilot's compact message now, non-optional, out loud in your reply in full:\n\n"
             + cfg['compact_message'] + "\n\n"
             f"Also write {cope_dir(root) / HANDOFF} (create the folder if needed) with exactly these sections:\n"
             "## MUST READ\n<one absolute path per line: every document and production-steps log a successor must read "
             "to finish this work>\n## LOG\n<the absolute path of the log that already exists for this work"
             + (f" — likely {log}" if log is not None else "") + ">\n"
-            "Then tell the pilot in one line to run /compact.")
+            "Then tell the pilot in one line to run /compact, and stop: no other work, no tool calls, nothing else "
+            "until the pilot has compacted.")
 
 
 def initiation_text(root: Path, cfg: dict, armed: dict, danced: bool) -> str:
@@ -501,8 +501,7 @@ def initiation_text(root: Path, cfg: dict, armed: dict, danced: bool) -> str:
     parts = ["COPE — the pilot's initiation message, NON-OPTIONAL, before anything else:", '',
              fill(cfg['initiation_message'], context=context, head=cfg['read_head'], tail=cfg['read_tail']), '']
     if orders:
-        parts.append("The documentation, read exactly like this (plus anything else the summary or snapshot names as "
-                     "must-read, the same way):")
+        parts.append("The documentation, read exactly like this:")
         parts += orders
     else:
         parts.append("No document list was found: take the MUST READ list from the summary and snapshot.")
@@ -513,6 +512,8 @@ def initiation_text(root: Path, cfg: dict, armed: dict, danced: bool) -> str:
                   "do it now, out loud — the pilot's compact message:", cfg['compact_message']]
         if log is not None:
             parts.append(f"(the log that already exists: {log})")
+    parts += ['', "Then stop. Do not start, resume or continue any work, and make no other tool calls, until the pilot "
+              "answers what we're refining."]
     text = '\n'.join(parts)
     return text if len(text) <= MAX_CONTEXT else text[:MAX_CONTEXT - 60] + '\n… (truncated; the snapshot holds the rest)'
 

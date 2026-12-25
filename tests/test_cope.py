@@ -128,6 +128,7 @@ class Relay(unittest.TestCase):
         self.assertIn('## MUST READ', ctx)
         self.assertIn('2026_12_24_relay.md', ctx)
         self.assertNotIn('decision', out)
+        self.assertIn('and stop: no other work', ctx)
         self.assertEqual(self.hook('prompt', prompt='x', hook_event_name='UserPromptSubmit'), '')
 
     def test_round_trip_both_blocks_and_carry_in_tokens(self):
@@ -163,7 +164,9 @@ class Relay(unittest.TestCase):
         self.assertIn("the documentation's first 400 and last 400 lines nonoptional", ctx)
         self.assertIn('snapshot.md', ctx)
         self.assertIn('(1000 lines): lines 1–400 (offset 1, limit 400) AND lines 601–1000 (offset 601, limit 400)', ctx)
-        self.assertNotIn('did not happen', ctx)                                          # danced before compacting
+        self.assertNotIn('did not happen', ctx)
+        self.assertTrue(ctx.rstrip().endswith("until the pilot answers what we're refining."))   # hard stop, nothing open-ended
+        self.assertNotIn('plus anything else', ctx)                                          # danced before compacting
         self.assertIn('of 4k tokens', out['systemMessage'])
         self.hook('stop', hook_event_name='Stop')
         self.assertIn('hypernym:cope begin', self.local())                              # no reply yet: kept
