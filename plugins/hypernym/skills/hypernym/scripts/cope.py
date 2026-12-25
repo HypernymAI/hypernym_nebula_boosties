@@ -534,7 +534,7 @@ def status_text(cfg: dict, event: dict) -> str:
              f"  carry   {kfmt(cfg['carry'])} tokens of the conversation's end into the restart",
              f"  read    first {cfg['read_head']} and last {cfg['read_tail']} lines of each must-read doc",
              f"  this window: {('%s tokens' % format(tokens, ',')) if tokens is not None else 'no count yet'}",
-             "  at the limit: the work stops, the compact dance is done, then type /compact (nothing else to run)",
+             "  at the limit: the work stops, the compact dance is done, then this window compacts by itself",
              "  these settings are for THIS window only; no other window is affected"]
     return '\n'.join(lines)
 
@@ -626,6 +626,57 @@ def on_prompt(ev: dict) -> None:
     watch(ev, 'UserPromptSubmit')
 
 
+# Hands-free compaction, verified live 2026-12-25 on Claude Code 2.1.358: no hook can start a compaction, but Claude Code
+# re-reads `env` in settings files while running, and CLAUDE_CODE_AUTO_COMPACT_WINDOW (with autoCompactEnabled) in the
+# project's .claude/settings.local.json made a running window at 192k compact by itself on its next request (the setting
+# keys alone did not). Cope writes it ONLY after this window's dance and handoff, at this window's own token count, and
+# puts the file back byte for byte at the compaction (or after 10 minutes). Another window in the project could only
+# be touched if it were itself past that count in those seconds. The pilot's own settings are never changed.
+LOCAL_SETTINGS = Path('.claude') / 'settings.local.json'
+ARM_TIMEOUT = 600
+
+
+def arm_compaction(root: Path, sid: str, tokens: int) -> None:
+    st = read_session(sid)
+    if st.get('compact_armed'):
+        return
+    f = root / LOCAL_SETTINGS
+    try:
+        text = f.read_text() if f.exists() else None
+        cur = json.loads(text) if text and text.strip() else {}
+    except (OSError, ValueError):
+        return                                         # unreadable: never overwrite it; the pilot can /compact
+    if not isinstance(cur, dict):
+        return
+    window = max(100000, int(tokens))
+    new = dict(cur, autoCompactEnabled=True, env=dict(cur.get('env') or {}, CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(window)))
+    st['compact_armed'] = {'at': time.time(), 'file': str(f), 'before': text, 'window': window}
+    write_session(sid, st)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(f, json.dumps(new, indent=2) + '\n', 0o644)
+
+
+def disarm_compaction(sid: str) -> None:
+    """Put the project's settings.local.json back exactly as it was before cope armed it."""
+    st = read_session(sid)
+    armed = st.get('compact_armed')
+    if not armed:
+        return
+    f = Path(armed['file'])
+    try:
+        cur = json.loads(f.read_text()) if f.exists() else {}
+        ours = isinstance(cur, dict) and str(armed['window']) == str((cur.get('env') or {}).get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'))
+    except (OSError, ValueError):
+        ours = False
+    if ours:
+        if armed['before'] is None:
+            f.unlink(missing_ok=True)
+        else:
+            write_atomic(f, armed['before'], 0o644)
+    st['compact_armed'] = None
+    write_session(sid, st)
+
+
 def watch(ev: dict, event_name: str) -> None:
     if not session_file(ev['session_id']).exists() or not window_on(ev['session_id']):
         return
@@ -633,6 +684,13 @@ def watch(ev: dict, event_name: str) -> None:
     tokens = context_tokens(Path(ev['transcript_path']))
     if tokens is None:
         return
+    st0 = read_session(ev['session_id'])
+    if 'limit' in st0['fired'] and not st0.get('compact_armed'):
+        root0 = project_root(ev['cwd'])
+        h = cope_dir(root0, ev['session_id']) / HANDOFF
+        if h.exists() and h.stat().st_mtime >= st0['fired']['limit']:
+            arm_compaction(root0, ev['session_id'], tokens)    # dance + handoff done: the window compacts by itself
+            return
     lo = warn_at(cfg)
     band = 'limit' if tokens >= cfg['limit'] else ('warn' if tokens >= lo else None)
     if band is None:
@@ -652,6 +710,8 @@ def watch(ev: dict, event_name: str) -> None:
 
 
 def on_precompact(ev: dict) -> None:
+    if session_file(ev['session_id']).exists():
+        disarm_compaction(ev['session_id'])           # first: the project's settings go back before anything else
     if not session_file(ev['session_id']).exists() or not window_on(ev['session_id']):
         return
     cfg = load(ev['session_id'])
@@ -692,6 +752,7 @@ def on_start(ev: dict) -> None:
     if ('source' not in ev or ev['source'] != 'compact') or not session_file(ev['session_id']).exists():
         return
     cfg = load(ev['session_id'])
+    disarm_compaction(ev['session_id'])
     st = read_session(ev['session_id'])
     if not window_on(ev['session_id']) or st['armed'] is None or st['consumed']:
         return
@@ -702,11 +763,18 @@ def on_start(ev: dict) -> None:
          "waiting for this window; initiation message sent.")
 
 
+def _stale_arm(sid: str) -> None:
+    a = read_session(sid).get('compact_armed')
+    if a and time.time() - a['at'] > ARM_TIMEOUT:
+        disarm_compaction(sid)
+
+
 def on_stop(ev: dict) -> None:
     """End of turn. (1) The limit was hit and the dance + handoff did not happen: send Claude back to do it (once).
     (2) After a compaction, the first finished reply marks the relay consumed."""
     if not session_file(ev['session_id']).exists():
         return
+    _stale_arm(ev['session_id'])
     st = read_session(ev['session_id'])
     if 'limit' in st['fired'] and 'forced' not in st['fired'] and window_on(ev['session_id']):
         root = project_root(ev['cwd'])

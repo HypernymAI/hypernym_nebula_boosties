@@ -282,6 +282,48 @@ class Relay(unittest.TestCase):
         self.assertEqual(cope.load(a)['limit'], 920000, 'a setting typed in b never reaches a')
         self.assertFalse(cope.SETTINGS.exists(), 'no shared settings file is written by any command')
 
+    def test_compacts_by_itself_after_the_dance_and_puts_settings_back(self):
+        root, sid = self.proj, self.sid
+        local = root / '.claude' / 'settings.local.json'
+        local.parent.mkdir(exist_ok=True)
+        original = '{\n    "permissions": {"allow": ["Bash(ls:*)"]},\n  "env": {"KEEP": "1"}\n}\n'
+        local.write_text(original)
+        cope.command({'prompt': 'hypernym cope on 100k 4k', 'session_id': sid, 'cwd': str(root), 'transcript_path': ''})
+        self.write([user('hi'), asst('a', 120000)])
+        ev = {'session_id': sid, 'cwd': str(root), 'transcript_path': str(self.tp)}
+        cope.watch(ev, 'PostToolUse')                                   # limit: the dance is asked for
+        self.assertIsNone(cope.read_session(sid).get('compact_armed'), 'not before the dance and handoff')
+        h = cope.cope_dir(root, sid) / cope.HANDOFF
+        h.parent.mkdir(parents=True, exist_ok=True)
+        h.write_text('## MUST READ\n## LOG\n')
+        cope.watch(ev, 'PostToolUse')                                   # handoff written: armed
+        cur = json.loads(local.read_text())
+        self.assertEqual(cur['env']['CLAUDE_CODE_AUTO_COMPACT_WINDOW'], '120000')
+        self.assertEqual((cur['env']['KEEP'], cur['permissions']), ('1', {'allow': ['Bash(ls:*)']}))
+        self.assertTrue(cur['autoCompactEnabled'])
+        cope.disarm_compaction(sid)                                     # (on_precompact does this first)
+        self.assertEqual(local.read_text(), original, 'put back byte for byte')
+        self.assertIsNone(cope.read_session(sid)['compact_armed'])
+
+    def test_no_settings_file_before_means_none_after_and_a_stale_arm_is_undone(self):
+        root, sid = self.proj, self.sid
+        local = root / '.claude' / 'settings.local.json'
+        cope.arm_compaction(root, sid, 950000)
+        self.assertTrue(local.exists())
+        st = cope.read_session(sid)
+        st['compact_armed']['at'] -= cope.ARM_TIMEOUT + 1
+        cope.write_session(sid, st)
+        cope._stale_arm(sid)
+        self.assertFalse(local.exists(), 'nothing was there before, nothing after')
+
+    def test_a_settings_file_it_cannot_read_is_never_overwritten(self):
+        root, sid = self.proj, self.sid
+        local = root / '.claude' / 'settings.local.json'
+        local.parent.mkdir(exist_ok=True)
+        local.write_text('{ not json')
+        cope.arm_compaction(root, sid, 950000)
+        self.assertEqual(local.read_text(), '{ not json')
+
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))
 
