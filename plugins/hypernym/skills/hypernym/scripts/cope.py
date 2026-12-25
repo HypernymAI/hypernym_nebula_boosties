@@ -135,10 +135,25 @@ def user_settings() -> dict:
     return u
 
 
-def load() -> dict:
+def load(sid: str = '') -> dict:
+    """This window's settings: the defaults, then whatever was typed IN THIS WINDOW. Nothing typed in one window ever
+    reaches another (the pilot's rule: compact settings are individual)."""
     cfg = dict(DEFAULTS)
     cfg.update(user_settings())
+    if sid:
+        mine = read_session(sid).get('cfg') or {}
+        validate(mine)
+        cfg.update(mine)
     return cfg
+
+
+def save_window(sid: str, changes: dict) -> dict:
+    st = read_session(sid)
+    mine = dict(st.get('cfg') or {}, **changes)
+    validate(mine)
+    st['cfg'] = mine
+    write_session(sid, st)
+    return load(sid)
 
 
 def save(changes: dict) -> dict:
@@ -522,7 +537,7 @@ def status_text(cfg: dict, event: dict) -> str:
              "  Claude Code compacts by itself only in a window started with auto-compact on (no hook can start a",
              "  compaction, and cope never changes your settings files). Start a cope window with:",
              "    " + launch_line(cfg),
-             f"  settings: {SETTINGS}"]
+             "  these settings are for THIS window only; no other window is affected"]
     return '\n'.join(lines)
 
 
@@ -538,42 +553,52 @@ def command(event: dict):
     word = word.lower()
     try:
         if word in ('', 'status'):
-            return status_text(load(), event)
+            return status_text(load(event['session_id']), event)
         if word == 'on':
+            nums = [x for x in re.split(r'\s+|,|\band\b', rest) if x.strip()]
+            ch = {}
+            if nums:                                     # `hypernym cope on 920k 4k`: limit, then carry, this window only
+                ch['limit'] = parse_tokens(nums[0])
+                if len(nums) > 1:
+                    ch['carry'] = parse_tokens(nums[1])
+                if len(nums) > 2:
+                    raise ValueError("on takes at most two numbers: the limit and the carry, e.g. hypernym cope on 920k 4k")
+            if ch:
+                save_window(event['session_id'], ch)
             st = read_session(event['session_id'])
             st['on'] = True
             write_session(event['session_id'], st)
-            return "Cope is ON for this window only.\n" + status_text(load(), event)
+            return "Cope is ON for this window only.\n" + status_text(load(event['session_id']), event)
         if word == 'off':
             st = read_session(event['session_id'])
             st['on'] = False
             write_session(event['session_id'], st)
-            return "Cope is OFF for this window (nothing is watched or carried here).\n" + status_text(load(), event)
+            return "Cope is OFF for this window (nothing is watched or carried here).\n" + status_text(load(event['session_id']), event)
         if word == 'limit':
             n = parse_tokens(rest)
-            cfg = load()
+            cfg = load(event['session_id'])
             ch = {'limit': n}
             if cfg['warn'] is not None and cfg['warn'] >= n:
                 ch['warn'] = None
-            return f"Limit set to {kfmt(n)} tokens.\n" + status_text(save(ch), event)
+            return f"Limit set to {kfmt(n)} tokens.\n" + status_text(save_window(event['session_id'], ch), event)
         if word == 'warn':
             n = None if rest.strip().lower() in ('auto', 'default') else parse_tokens(rest)
-            return "Warn point set.\n" + status_text(save({'warn': n}), event)
+            return "Warn point set.\n" + status_text(save_window(event['session_id'], {'warn': n}), event)
         if word == 'carry':
             n = parse_tokens(rest)
-            return f"Carry set to {kfmt(n)} tokens.\n" + status_text(save({'carry': n}), event)
+            return f"Carry set to {kfmt(n)} tokens.\n" + status_text(save_window(event['session_id'], {'carry': n}), event)
         if word == 'read':
             nums = re.findall(r'\d+', rest)
             if not nums or len(nums) > 2:
                 raise ValueError("read takes one number (head and tail) or two: read 400 or read 400/1200")
             head, tail = int(nums[0]), int(nums[-1])
             return f"Read set to first {head} / last {tail} lines.\n" + status_text(
-                save({'read_head': head, 'read_tail': tail}), event)
+                save_window(event['session_id'], {'read_head': head, 'read_tail': tail}), event)
         if word == 'statement':
             rest = re.split(r'\bstatement\b', event['prompt'], maxsplit=1, flags=re.IGNORECASE)[1]   # keep its punctuation
             if not rest.strip():
                 raise ValueError("statement needs the text, e.g. hypernym cope statement Wrap up, we're nearly full.")
-            save({'exhaustion_statement': rest.strip()})
+            save_window(event['session_id'], {'exhaustion_statement': rest.strip()})
             return "Exhaustion statement set to:\n  " + rest.strip()
         return ("Unknown cope command. Use: hypernym cope on | off | status | limit 900k | warn 850k | carry 4k | "
                 "read 400 | read 400/1200 | statement <text>")
@@ -606,7 +631,7 @@ def on_prompt(ev: dict) -> None:
 def watch(ev: dict, event_name: str) -> None:
     if not session_file(ev['session_id']).exists() or not window_on(ev['session_id']):
         return
-    cfg = load()
+    cfg = load(ev['session_id'])
     tokens = context_tokens(Path(ev['transcript_path']))
     if tokens is None:
         return
@@ -631,7 +656,7 @@ def watch(ev: dict, event_name: str) -> None:
 def on_precompact(ev: dict) -> None:
     if not session_file(ev['session_id']).exists() or not window_on(ev['session_id']):
         return
-    cfg = load()
+    cfg = load(ev['session_id'])
     root = project_root(ev['cwd'])
     path = Path(ev['transcript_path'])
     lines = carry_tail(path, cfg['carry'])
@@ -668,7 +693,7 @@ def on_start(ev: dict) -> None:
     """Only this window's own state is ever read; nothing outside it is touched."""
     if ('source' not in ev or ev['source'] != 'compact') or not session_file(ev['session_id']).exists():
         return
-    cfg = load()
+    cfg = load(ev['session_id'])
     st = read_session(ev['session_id'])
     if not window_on(ev['session_id']) or st['armed'] is None or st['consumed']:
         return
@@ -693,7 +718,7 @@ def on_stop(ev: dict) -> None:
             write_session(ev['session_id'], st)
             tokens = context_tokens(Path(ev['transcript_path']))
             print(json.dumps({'decision': 'block',
-                              'reason': threshold_text(root, ev['session_id'], load(), tokens or load()['limit'])}))
+                              'reason': threshold_text(root, ev['session_id'], load(ev['session_id']), tokens or load(ev['session_id'])['limit'])}))
             return
     if st['armed'] is None or st['consumed']:
         return

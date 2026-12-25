@@ -105,7 +105,8 @@ class Relay(unittest.TestCase):
         self.say('hypernym cope limit 900k')
         self.say('hypernym cope warn 850k')
         self.say('hypernym cope statement Wrap it up, {tokens} used.')
-        s = json.loads(cope.SETTINGS.read_text())
+        s = cope.read_session(self.sid)['cfg']                                   # this window's own settings
+        self.assertFalse(cope.SETTINGS.exists(), 'nothing shared is written')
         self.assertEqual((s['limit'], s['warn'], s['carry'], s['read_head'], s['read_tail']), (900000, 850000, 8000, 400, 1200))
         self.assertEqual(s['exhaustion_statement'], 'Wrap it up, {tokens} used.')
         for p in ('please hypernym cope on', 'He said "hypernym cope off"', 'hypernym cope on\nthen rm -rf'):
@@ -268,6 +269,18 @@ class Relay(unittest.TestCase):
         self.write([user('hi'), asst('a', 960000)])
         self.assertEqual(self.hook('tool', hook_event_name='PostToolUse'), '')
         self.assertIn('unknown setting', cope.ERRORS.read_text())
+
+    def test_on_with_limit_and_carry_belongs_to_this_window_only(self):
+        a, b = 'win-a', 'win-b'
+        out = cope.command({'prompt': 'hypernym cope on 920k and 4k', 'session_id': a, 'cwd': str(self.proj),
+                            'transcript_path': ''})
+        self.assertIn('ON for this window only', out)
+        self.assertEqual((cope.load(a)['limit'], cope.load(a)['carry']), (920000, 4000))
+        self.assertEqual((cope.load(b)['limit'], cope.load(b)['carry']), (900000, 4000), 'another window: untouched')
+        self.assertFalse(cope.window_on(b))
+        cope.command({'prompt': 'hypernym cope limit 500k', 'session_id': b, 'cwd': str(self.proj), 'transcript_path': ''})
+        self.assertEqual(cope.load(a)['limit'], 920000, 'a setting typed in b never reaches a')
+        self.assertFalse(cope.SETTINGS.exists(), 'no shared settings file is written by any command')
 
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))
