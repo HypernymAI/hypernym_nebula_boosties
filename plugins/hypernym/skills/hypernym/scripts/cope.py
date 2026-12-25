@@ -549,6 +549,8 @@ def command(event: dict):
     args = m.group(1).strip()
     word, _, rest = args.partition(' ')
     word = word.lower()
+    word = {'add': 'on', 'set': 'on', 'start': 'on', 'enable': 'on', 'remove': 'off', 'stop': 'off',
+            'disable': 'off'}.get(word, word)                # the words people actually type
     try:
         if word in ('', 'status'):
             return status_text(load(event['session_id']), event)
@@ -598,7 +600,7 @@ def command(event: dict):
                 raise ValueError("statement needs the text, e.g. hypernym cope statement Wrap up, we're nearly full.")
             save_window(event['session_id'], {'exhaustion_statement': rest.strip()})
             return "Exhaustion statement set to:\n  " + rest.strip()
-        return ("Unknown cope command. Use: hypernym cope on | off | status | limit 900k | warn 850k | carry 4k | "
+        return ("Unknown cope command. Use: hypernym cope on (or add) 920k 4k | off | status | limit 900k | warn 850k | carry 4k | "
                 "read 400 | read 400/1200 | statement <text>")
     except ValueError as e:
         return f"Cope: {e}"

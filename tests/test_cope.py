@@ -369,6 +369,12 @@ class Relay(unittest.TestCase):
         cope.arm_compaction(root, sid, 950000)
         self.assertEqual(local.read_text(), '{ not json')
 
+    def test_add_means_on(self):
+        out = cope.command({'prompt': 'hypernym cope add 920k 4k', 'session_id': 'w-add', 'cwd': str(self.proj), 'transcript_path': ''})
+        self.assertIn('ON for this window only', out)
+        self.assertEqual((cope.load('w-add')['limit'], cope.load('w-add')['carry']), (920000, 4000))
+        self.assertIn('OFF', cope.command({'prompt': 'hypernym cope remove', 'session_id': 'w-add', 'cwd': str(self.proj), 'transcript_path': ''}))
+
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))
 
