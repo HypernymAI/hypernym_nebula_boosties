@@ -3,8 +3,11 @@
 Cope (Claude Code only): carry the end of a long conversation across a compaction, and run the pilot's own
 compact message at the limit and her initiation message on the restart.
 
-  limit (default 900,000 tokens)   → the pilot's COMPACT MESSAGE (the compact dance), once; Claude writes this
-                                     window's handoff.md (MUST READ + LOG), then stops
+  limit (default 900,000 tokens)   → the work halts for the pilot's COMPACT MESSAGE (the compact dance), once;
+                                     Claude writes this window's handoff.md (MUST READ + LOG), then returns to the
+                                     work it was doing; if it ends its turn without dancing, Stop sends it back (once)
+  limit + 100k (auto-compact win.) → Claude Code compacts BY ITSELF (cope sets autoCompactWindow; no hook can start
+                                     a compaction), so the pilot never types /compact
   warn range (limit-50k → limit)   → her exhaustion statement, once (10% below a limit under 500k)
   PreCompact (manual | auto)       → the last `carry` tokens of the conversation → this window's snapshot.md; the
                                      compact message also goes to the summary
@@ -36,6 +39,11 @@ HOME = Path.home() / '.hypernym' / 'cope'
 SETTINGS = HOME / 'settings.json'
 SESSIONS = HOME / 'sessions'
 ERRORS = HOME / 'errors.log'
+# Claude Code's own user settings: cope switches its auto-compact on at limit + gap, so the compaction happens by
+# itself (no hook can start one — code.claude.com/docs/en/hooks). The values cope replaced are kept and put back on off.
+CLAUDE_SETTINGS = (Path(os.environ['COPE_CLAUDE_SETTINGS']) if 'COPE_CLAUDE_SETTINGS' in os.environ
+                   else Path.home() / '.claude' / 'settings.json')
+CLAUDE_BEFORE = HOME / 'claude_settings_before.json'
 PROJECT_REL = Path('.hypernym') / 'cope'
 SNAPSHOT = 'snapshot.md'
 HANDOFF = 'handoff.md'
@@ -151,6 +159,38 @@ def save(changes: dict) -> dict:
 def warn_at(cfg: dict) -> int:
     """An explicit warn point, else 50k below the limit — or 10% below it for a small limit (52k → 46.8k, not 2k)."""
     return cfg['warn'] if cfg['warn'] is not None else cfg['limit'] - min(50000, cfg['limit'] // 10)
+
+
+def compact_at(cfg: dict) -> int:
+    """Claude Code's auto-compact window: 100k above the limit, at least 100k. Claude Code compacts ~33k BEFORE its
+    window (measured 2026-12-24: window 100k → compacted at 58k after a 28k read; status line "until auto-compact" at
+    ~67k), so the dance at the limit has ~67k of room, more than one capped 25k read. 900k → 1M (the model's cap)."""
+    return max(100000, cfg['limit'] + 100000)
+
+
+def apply_autocompact(on: bool, cfg: dict) -> str:
+    """Switch Claude Code's own auto-compact to compact_at(cfg) (on) or put back what was there before (off)."""
+    cur = json.loads(CLAUDE_SETTINGS.read_text()) if CLAUDE_SETTINGS.exists() else {}
+    keys = ('autoCompactEnabled', 'autoCompactWindow')
+    if on:
+        if not CLAUDE_BEFORE.exists():
+            private_dir(HOME)
+            write_atomic(CLAUDE_BEFORE, json.dumps({k: cur[k] for k in keys if k in cur}) + '\n')
+        cur['autoCompactEnabled'] = True
+        cur['autoCompactWindow'] = compact_at(cfg)
+    else:
+        if not CLAUDE_BEFORE.exists():
+            return ''
+        before = json.loads(CLAUDE_BEFORE.read_text())
+        for k in keys:
+            if k in before:
+                cur[k] = before[k]
+            elif k in cur:
+                del cur[k]
+        CLAUDE_BEFORE.unlink()
+    write_atomic(CLAUDE_SETTINGS, json.dumps(cur, indent=2) + '\n', 0o644)
+    return (f"Claude Code auto-compact: on at {kfmt(compact_at(cfg))} tokens ({CLAUDE_SETTINGS}); new windows pick it up."
+            if on else f"Claude Code auto-compact: put back as it was ({CLAUDE_SETTINGS}).")
 
 
 def session_file(sid: str) -> Path:
@@ -433,7 +473,8 @@ def threshold_text(root: Path, sid: str, cfg: dict, tokens: int) -> str:
             "## MUST READ\n<one absolute path per line: every document and production-steps log a successor must read "
             "to finish this work>\n## LOG\n<the absolute path of the log that already exists for this work"
             + (f" — likely {log}" if log is not None else "") + ">\n"
-            "Then stop: no other work and no tool calls until the pilot writes again.")
+            "Then go back to exactly the work you were doing before this message: nothing new. Claude Code compacts "
+            "this conversation by itself; never mention, ask for or wait for compaction.")
 
 
 def initiation_text(root: Path, sid: str, cfg: dict, armed: dict, danced: bool) -> str:
@@ -494,6 +535,8 @@ def status_text(cfg: dict, event: dict) -> str:
              + ('  (HYPERNYM_COPE=0: switched off by the environment)' if killed() else ''),
              f"  limit   {kfmt(cfg['limit'])} tokens: the compact message",
              f"  warn    {kfmt(warn_at(cfg))} tokens: the exhaustion statement",
+             f"  compact {kfmt(compact_at(cfg))} window: Claude Code compacts by itself a little before it, then the "
+             "initiation message",
              f"  carry   {kfmt(cfg['carry'])} tokens of the conversation's end into the restart",
              f"  read    first {cfg['read_head']} and last {cfg['read_tail']} lines of each must-read doc",
              f"  this window: {('%s tokens' % format(tokens, ',')) if tokens is not None else 'no count yet'}",
@@ -515,16 +558,21 @@ def command(event: dict):
         if word in ('', 'status'):
             return status_text(load(), event)
         if word == 'on':
-            return "Cope is ON.\n" + status_text(save({'enabled': True}), event)
+            cfg = save({'enabled': True})
+            return "Cope is ON.\n" + apply_autocompact(True, cfg) + "\n" + status_text(cfg, event)
         if word == 'off':
-            return "Cope is OFF (nothing is watched or carried).\n" + status_text(save({'enabled': False}), event)
+            cfg = save({'enabled': False})
+            note = apply_autocompact(False, cfg)
+            return "Cope is OFF (nothing is watched or carried).\n" + (note + "\n" if note else '') + status_text(cfg, event)
         if word == 'limit':
             n = parse_tokens(rest)
             cfg = load()
             ch = {'limit': n}
             if cfg['warn'] is not None and cfg['warn'] >= n:
                 ch['warn'] = None
-            return f"Limit set to {kfmt(n)} tokens.\n" + status_text(save(ch), event)
+            cfg = save(ch)
+            note = apply_autocompact(True, cfg) + "\n" if cfg['enabled'] else ''
+            return f"Limit set to {kfmt(n)} tokens.\n" + note + status_text(cfg, event)
         if word == 'warn':
             n = None if rest.strip().lower() in ('auto', 'default') else parse_tokens(rest)
             return "Warn point set.\n" + status_text(save({'warn': n}), event)
@@ -649,9 +697,21 @@ def on_start(ev: dict) -> None:
 
 
 def on_stop(ev: dict) -> None:
+    """End of turn. (1) The limit was hit and the dance + handoff did not happen: send Claude back to do it (once).
+    (2) After a compaction, the first finished reply marks the relay consumed."""
     if not session_file(ev['session_id']).exists():
         return
     st = read_session(ev['session_id'])
+    if 'limit' in st['fired'] and 'forced' not in st['fired'] and load()['enabled']:
+        root = project_root(ev['cwd'])
+        handoff = cope_dir(root, ev['session_id']) / HANDOFF
+        if not (handoff.exists() and handoff.stat().st_mtime >= st['fired']['limit']):
+            st['fired']['forced'] = time.time()
+            write_session(ev['session_id'], st)
+            tokens = context_tokens(Path(ev['transcript_path']))
+            print(json.dumps({'decision': 'block',
+                              'reason': threshold_text(root, ev['session_id'], load(), tokens or load()['limit'])}))
+            return
     if st['armed'] is None or st['consumed']:
         return
     if not replied_since_compact(Path(ev['transcript_path'])):

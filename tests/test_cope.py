@@ -60,7 +60,7 @@ class Relay(unittest.TestCase):
         self.sid = 'sess-' + self.d.name
         self.env = {k: v for k, v in os.environ.items() if k not in ('PLUGIN_ROOT', 'HYPERNYM_COPE')}
         self.env['CLAUDE_PROJECT_DIR'] = str(self.proj)
-        for f in (cope.SETTINGS,):
+        for f in (cope.SETTINGS, cope.CLAUDE_BEFORE, cope.CLAUDE_SETTINGS):
             if f.exists():
                 f.unlink()
 
@@ -128,7 +128,7 @@ class Relay(unittest.TestCase):
         self.assertIn('## MUST READ', ctx)
         self.assertIn('2026_12_24_relay.md', ctx)
         self.assertNotIn('decision', out)
-        self.assertIn('Then stop: no other work', ctx)
+        self.assertIn('go back to exactly the work you were doing', ctx)
         self.assertNotIn('/compact', ctx)
         self.assertNotIn('/compact', out['systemMessage'])
         self.assertEqual(self.hook('prompt', prompt='x', hook_event_name='UserPromptSubmit'), '')
@@ -207,6 +207,34 @@ class Relay(unittest.TestCase):
         ctx = json.loads(self.hook('start', source='compact', hook_event_name='SessionStart'))['hookSpecificOutput']['additionalContext']
         self.assertIn('did not happen before this compaction', ctx)
         self.assertIn('Compact Dance', ctx)
+
+    def test_on_switches_claude_autocompact_and_off_puts_it_back(self):
+        cs = Path(os.environ['HOME']) / '.claude' / 'settings.json'
+        cs.parent.mkdir(parents=True, exist_ok=True)
+        cs.write_text(json.dumps({'theme': 'dark', 'autoCompactEnabled': False}))
+        self.write([user('hi'), asst('a', 1000)])
+        self.assertIn('auto-compact: on at 1M', self.say('hypernym cope on'))
+        self.assertEqual(json.loads(cs.read_text()), {'theme': 'dark', 'autoCompactEnabled': True, 'autoCompactWindow': 1000000})
+        self.say('hypernym cope limit 52k')
+        self.assertEqual(json.loads(cs.read_text())['autoCompactWindow'], 152000)
+        self.say('hypernym cope off')
+        self.assertEqual(json.loads(cs.read_text()), {'theme': 'dark', 'autoCompactEnabled': False})
+        self.say('hypernym cope limit 900k')
+
+    def test_stop_sends_it_back_to_dance_once(self):
+        self.say('hypernym cope on')
+        self.write([user('hi'), asst('a', 905000)])
+        self.hook('tool', hook_event_name='PostToolUse')                                  # limit fires
+        out = json.loads(self.hook('stop', hook_event_name='Stop'))                       # no handoff: back to it
+        self.assertEqual(out['decision'], 'block')
+        self.assertIn(cope.COMPACT_MESSAGE, out['reason'])
+        self.assertEqual(self.hook('stop', hook_event_name='Stop'), '')                   # only once
+        st = json.loads(cope.session_file(self.sid).read_text())
+        st['fired'].pop('forced')
+        cope.write_session(self.sid, st)
+        self.wdir().mkdir(parents=True, exist_ok=True)
+        (self.wdir() / 'handoff.md').write_text('## MUST READ\n- CLAUDE.md\n')
+        self.assertEqual(self.hook('stop', hook_event_name='Stop'), '')                   # danced: nothing
 
     def test_codex_and_kill_switch_are_silent(self):
         self.say('hypernym cope on')
