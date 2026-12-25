@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Cope hook entry (Claude Code only; registered in hooks/claude_wake.json, which Codex never reads).
 
-    cope_hook.py prompt | tool | precompact | start | stop   < hook event JSON
+    cope_hook.py prompt | tool | precompact | start | stop | wake   < hook event JSON
+    (wake runs in the background with asyncRewake: exit 2 wakes the window after a compaction)
 
 Quiet in Codex (PLUGIN_ROOT set, or a ~/.codex transcript) and when HYPERNYM_COPE=0. Never blocks; any error is
 logged to ~/.hypernym/cope/errors.log and the hook exits 0, so the user's turn is never interrupted.
@@ -18,22 +19,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cope  # noqa: E402
 
 HANDLERS = {'prompt': cope.on_prompt, 'tool': lambda ev: cope.watch(ev, 'PostToolUse'),
-            'precompact': cope.on_precompact, 'start': cope.on_start, 'stop': cope.on_stop}
+            'precompact': cope.on_precompact, 'start': cope.on_start, 'stop': cope.on_stop, 'wake': cope.on_wake}
 
 
-def main() -> None:
+def main() -> int:
     if len(sys.argv) != 2 or sys.argv[1] not in HANDLERS:
-        return
+        return 0
     try:
         ev = json.load(sys.stdin)
     except (ValueError, OSError):
-        return
+        return 0
     if not isinstance(ev, dict) or cope.killed() or cope.in_codex(ev):
-        return
+        return 0
     if 'session_id' not in ev or 'cwd' not in ev or 'transcript_path' not in ev:
-        return
+        return 0
     try:
-        HANDLERS[sys.argv[1]](ev)
+        code = HANDLERS[sys.argv[1]](ev)
+        return 2 if sys.argv[1] == 'wake' and code == 2 else 0
     except Exception:
         try:
             cope.private_dir(cope.HOME)
@@ -41,8 +43,8 @@ def main() -> None:
                 f.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {sys.argv[1]}\n{traceback.format_exc()}")
         except OSError:
             pass
+        return 0
 
 
 if __name__ == '__main__':
-    main()
-    sys.exit(0)
+    sys.exit(main())

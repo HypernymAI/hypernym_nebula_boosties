@@ -168,7 +168,8 @@ class Relay(unittest.TestCase):
         self.assertIn("the documentation's first 400 and last 400 lines nonoptional", ctx)
         self.assertIn('(1000 lines): lines 1–400 (offset 1, limit 400) AND lines 601–1000 (offset 601, limit 400)', ctx)
         self.assertNotIn('did not happen', ctx)                                          # danced before compacting
-        self.assertTrue(ctx.rstrip().endswith("until the pilot answers what we're refining."))   # hard stop
+        self.assertIn("carry straight on with the next step", ctx, 'after the reads the work continues')
+        self.assertNotIn("Then stop", ctx)
         self.assertNotIn('plus anything else', ctx)
         self.assertNotIn('/compact', ctx)
         self.assertIn('of 4k tokens', out['systemMessage'])
@@ -386,6 +387,32 @@ class Relay(unittest.TestCase):
         out = say('hypernym cope banana')
         self.assertNotIn('Did you mean', out)
         self.assertIn('hypernym cope on 920k 4k', out, 'the list of commands is shown')
+
+    def _armed_after_compact(self, extra=()):
+        st = {'on': True, 'fired': {}, 'consumed': False, 'cfg': {},
+              'armed': {'root': str(self.proj), 'snapshot': 'x', 'lines': 1, 'carry': 4000, 'tokens_carried': 1,
+                        'at': time.time(), 'tokens': 1, 'trigger': 'manual', 'danced': True}}
+        cope.write_session(self.sid, st)
+        self.write([user('before'), asst('a', 1000), BOUNDARY,
+                    dict(user('This session is being continued...'), isCompactSummary=True),
+                    user('<local-command-stdout>Compacted</local-command-stdout>')] + list(extra))
+        return {'session_id': self.sid, 'cwd': str(self.proj), 'transcript_path': str(self.tp), 'source': 'compact'}
+
+    def test_wakes_the_window_by_itself_after_a_compaction(self):
+        ev = self._armed_after_compact()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cope.on_wake(ev, quiet=0.6, give_up=5), 2, 'nobody typed: the window is woken')
+        self.assertIn('Do the restart now', err.getvalue())
+
+    def test_no_wake_when_the_pilot_typed_or_it_already_replied(self):
+        for extra in ([user('go.')], [asst('reading', 2000)]):
+            ev = self._armed_after_compact(extra)
+            self.assertEqual(cope.on_wake(ev, quiet=0.6, give_up=3), 0, extra)
+        ev = self._armed_after_compact()
+        st = cope.read_session(self.sid); st['consumed'] = True; cope.write_session(self.sid, st)
+        self.assertEqual(cope.on_wake(ev, quiet=0.6, give_up=3), 0, 'already restarted')
+        self.assertEqual(cope.on_wake(dict(ev, source='resume'), quiet=0.6, give_up=3), 0, 'only after a compaction')
 
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))

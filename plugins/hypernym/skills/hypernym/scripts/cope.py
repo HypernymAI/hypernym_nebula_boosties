@@ -498,8 +498,9 @@ def initiation_text(root: Path, sid: str, cfg: dict, armed: dict, danced: bool) 
                   "do it now, out loud — the pilot's compact message:", cfg['compact_message']]
         if log is not None:
             parts.append(f"(the log that already exists: {log})")
-    parts += ['', "Then stop. Do not start, resume or continue any work, and make no other tool calls, until the pilot "
-              "answers what we're refining."]
+    parts += ['', "Then tell the pilot in a few lines what the last round was and what we're refining, and carry straight "
+              "on with the next step of that work (from the handoff, the snapshot and the summary). Don't stop to ask "
+              "whether to start: the pilot expects the work to continue."]
     text = '\n'.join(parts)
     return text if len(text) <= MAX_CONTEXT else text[:MAX_CONTEXT - 60] + '\n… (truncated; the snapshot holds the rest)'
 
@@ -816,6 +817,52 @@ def _stale_arm(sid: str) -> None:
     a = read_session(sid).get('compact_armed')
     if a and time.time() - a['at'] > ARM_TIMEOUT:
         disarm_compaction(sid)
+
+
+WAKE_TEXT = ("COPE — this window was just compacted. Do the restart now, exactly as the COPE initiation message at the "
+             "start of this session says: the reads, then a few lines on the last round and what's next, then carry "
+             "straight on with that work.")
+
+
+def _typed_since_compact(path: Path) -> bool:
+    """Has the pilot typed anything (or has the window replied) since the compaction?"""
+    recs, _ = tail_records(path, min(READ_CAP, 8 * 1024 * 1024))
+    for r in reversed(recs):
+        if _is_boundary(r):
+            return False
+        if _main_assistant(r):
+            return True
+        if r.get('type') == 'user' and not r.get('isCompactSummary') and not r.get('isMeta'):
+            c = (r.get('message') or {}).get('content') if isinstance(r.get('message'), dict) else None
+            if isinstance(c, str) and c.strip() and not c.lstrip().startswith('<'):
+                return True
+    return False
+
+
+def on_wake(ev: dict, quiet: float = 4.0, give_up: float = 90.0) -> int:
+    """SessionStart(compact), run in the background (asyncRewake): once the window has gone quiet after the compaction
+    and nobody has typed, exit 2 so Claude Code wakes the window and the restart happens by itself. If the pilot types
+    first, or the window carries on by itself (an automatic compaction mid-turn), it does nothing."""
+    if ev.get('source') != 'compact' or not session_file(ev['session_id']).exists():
+        return 0
+    sid, path = ev['session_id'], Path(ev['transcript_path'])
+    start = time.time()
+    last = path.stat().st_mtime if path.exists() else 0
+    calm = time.time()
+    while time.time() - start < give_up:
+        time.sleep(0.5)
+        st = read_session(sid)
+        if not window_on(sid) or st['armed'] is None or st['consumed']:
+            return 0
+        if path.exists() and _typed_since_compact(path):
+            return 0
+        m = path.stat().st_mtime if path.exists() else 0
+        if m != last:
+            last, calm = m, time.time()
+        elif time.time() - calm >= quiet:
+            sys.stderr.write(WAKE_TEXT + '\n')
+            return 2
+    return 0
 
 
 def on_stop(ev: dict) -> None:
