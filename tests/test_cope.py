@@ -375,6 +375,24 @@ class Relay(unittest.TestCase):
         self.assertEqual((cope.load('w-add')['limit'], cope.load('w-add')['carry']), (920000, 4000))
         self.assertIn('OFF', cope.command({'prompt': 'hypernym cope remove', 'session_id': 'w-add', 'cwd': str(self.proj), 'transcript_path': ''}))
 
+    def test_a_near_miss_changes_nothing_and_suggests_the_right_command(self):
+        say = lambda t: cope.command({'prompt': t, 'session_id': 'w-miss', 'cwd': str(self.proj), 'transcript_path': ''})
+        for typed, meant in (('hypernym cope onn 920k 4k', 'hypernym cope on 920k 4k'),
+                             ('hypernym cope addd 920k 4k', 'hypernym cope on 920k 4k'),
+                             ('hypernym cope 920k 4k', 'hypernym cope on 920k 4k'),
+                             ('hypernym cope activate 920k and 4k', 'hypernym cope on 920k 4k'),
+                             ('hypernym cope limt 500k', 'hypernym cope limit 500k'),
+                             ('hypernym cope stauts', 'hypernym cope status'),
+                             ('hypernym cope disabel', 'hypernym cope off')):
+            out = say(typed)
+            self.assertIn('nothing was changed', out, typed)
+            self.assertIn('Did you mean:\n  ' + meant + '\n', out, typed)
+        self.assertFalse(cope.window_on('w-miss'), 'a suggestion never switches anything on')
+        self.assertEqual(cope.load('w-miss')['limit'], 900000)
+        out = say('hypernym cope banana')
+        self.assertNotIn('Did you mean', out)
+        self.assertIn('hypernym cope on 920k 4k', out, 'the list of commands is shown')
+
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))
 

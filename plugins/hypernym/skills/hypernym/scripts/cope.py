@@ -539,6 +539,51 @@ def status_text(cfg: dict, event: dict) -> str:
     return '\n'.join(lines)
 
 
+ALIASES = {'add': 'on', 'set': 'on', 'start': 'on', 'enable': 'on', 'remove': 'off', 'stop': 'off', 'disable': 'off'}
+USAGE = (('on', 'on 920k 4k', 'switch cope on for THIS window (limit, then carry; both optional)'),
+         ('off', 'off', 'switch cope off for this window'),
+         ('status', 'status', "show this window's settings and token count"),
+         ('limit', 'limit 900k', 'where the work stops for the compact dance'),
+         ('warn', 'warn 850k', 'where the exhaustion statement is said (or: warn auto)'),
+         ('carry', 'carry 4k', "how much of the conversation's end goes into the restart"),
+         ('read', 'read 400/1200', 'first/last lines of each must-read doc'),
+         ('statement', 'statement <text>', 'the exhaustion statement'))
+
+
+def _is_tokens(x: str) -> bool:
+    try:
+        parse_tokens(x)
+        return True
+    except ValueError:
+        return False
+
+
+def suggest(word: str, rest: str) -> str:
+    """A near-miss: change NOTHING, say what was not understood, and offer the command it most likely meant, with the
+    pilot's own numbers already in it, so the fix is a copy away."""
+    import difflib
+    rest = rest.strip()
+    nums = [x for x in re.split(r'\s+|,|\band\b', rest) if x.strip()]
+    meant, why = None, ''
+    if _is_tokens(word):                                    # `hypernym cope 920k 4k`
+        meant, why = 'on ' + ' '.join([word] + nums), 'numbers with no command word: that is how cope is switched on'
+    else:
+        names = [u[0] for u in USAGE] + list(ALIASES)
+        close = difflib.get_close_matches(word, names, n=1, cutoff=0.6)
+        if close:
+            canon = ALIASES.get(close[0], close[0])
+            meant, why = (canon + (' ' + rest if rest else '')).strip(), f'"{word}" looks like "{close[0]}"'
+        elif nums and all(_is_tokens(x) for x in nums):
+            meant, why = 'on ' + ' '.join(nums), 'token counts follow it, so it was probably meant to switch cope on'
+    lines = [f'Cope didn\'t understand "{word}", so nothing was changed.']
+    if meant:
+        canon = meant.split()[0]
+        lines += ['', 'Did you mean:', f'  hypernym cope {meant}', f'  ({why}; {dict((u[0], u[2]) for u in USAGE)[canon]})']
+    lines += ['', 'Cope commands (each is for this window only):']
+    lines += [f'  hypernym cope {u[1]:<18} {u[2]}' for u in USAGE]
+    return '\n'.join(lines)
+
+
 def command(event: dict):
     """A typed `hypernym cope …` → (result text) or None when the prompt is not one."""
     if 'prompt' not in event or not isinstance(event['prompt'], str):
@@ -549,8 +594,7 @@ def command(event: dict):
     args = m.group(1).strip()
     word, _, rest = args.partition(' ')
     word = word.lower()
-    word = {'add': 'on', 'set': 'on', 'start': 'on', 'enable': 'on', 'remove': 'off', 'stop': 'off',
-            'disable': 'off'}.get(word, word)                # the words people actually type
+    word = ALIASES.get(word, word)                   # the words people actually type
     try:
         if word in ('', 'status'):
             return status_text(load(event['session_id']), event)
@@ -600,8 +644,7 @@ def command(event: dict):
                 raise ValueError("statement needs the text, e.g. hypernym cope statement Wrap up, we're nearly full.")
             save_window(event['session_id'], {'exhaustion_statement': rest.strip()})
             return "Exhaustion statement set to:\n  " + rest.strip()
-        return ("Unknown cope command. Use: hypernym cope on (or add) 920k 4k | off | status | limit 900k | warn 850k | carry 4k | "
-                "read 400 | read 400/1200 | statement <text>")
+        return suggest(word, rest)
     except ValueError as e:
         return f"Cope: {e}"
 
