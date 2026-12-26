@@ -35,6 +35,7 @@ def main() -> int:
     if 'session_id' not in ev or 'cwd' not in ev or 'transcript_path' not in ev:
         return 0
     try:
+        cope.sweep_stale_arms()
         code = HANDLERS[sys.argv[1]](ev)
         return 2 if sys.argv[1] in ('wake', 'config') and code == 2 else 0
     except Exception:

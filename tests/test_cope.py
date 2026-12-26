@@ -500,6 +500,42 @@ class Relay(unittest.TestCase):
         self.assertEqual(plain(cope.zone(ev, t + 41)), '⡮⣉⡺⢴⣿⡦', 'caught: the sun bursts')
         self.assertEqual(plain(cope.zone(ev, t + 50)), '⡮⣉⡺⡶', 'and settles back')
 
+    def test_never_armed_while_another_window_is_open_in_the_project(self):
+        """Live 2026-12-26: a leftover arm showed 'Context low (0% remaining)' in every FN7 window."""
+        root, sid = self.proj, self.sid
+        cope.CLAUDE_SESSIONS = self.d / 'claude-sessions'
+        cope.CLAUDE_SESSIONS.mkdir(exist_ok=True)
+        (cope.CLAUDE_SESSIONS / '1.json').write_text(json.dumps(
+            {'sessionId': 'other-window', 'pid': os.getpid(), 'cwd': str(root / 'sub'), 'name': 'final night 7'}))
+        (root / 'sub').mkdir(exist_ok=True)
+        cope.command({'prompt': 'hypernym cope on 100k 4k', 'session_id': sid, 'cwd': str(root), 'transcript_path': ''})
+        self.write([user('hi'), asst('a', 120000)])
+        ev = {'session_id': sid, 'cwd': str(root), 'transcript_path': str(self.tp), 'hook_event_name': 'Stop'}
+        cope.watch(ev, 'PostToolUse')
+        dance = dict(asst('the dance\n## MUST READ\n/abs/a.md\n## LOG\n/abs/l.md', 122000),
+                     timestamp=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+        self.write([user('hi'), asst('a', 120000), dance])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cope.on_stop(ev)
+        self.assertFalse((root / '.claude' / 'settings.local.json').exists(), 'no project setting while others are open')
+        msg = json.loads(out.getvalue())['systemMessage']
+        self.assertIn('final night 7', msg)
+        self.assertIn('/compact', msg)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cope.on_stop(ev)
+        self.assertEqual(out.getvalue(), '', 'said once')
+
+    def test_any_window_sweeps_a_leftover_arm(self):
+        root, sid = self.proj, self.sid
+        cope.CLAUDE_SESSIONS = self.d / 'no-sessions'
+        self.assertTrue(cope.arm_compaction(root, sid, 300000))
+        st = cope.read_session(sid); st['compact_armed']['at'] -= cope.ARM_TIMEOUT + 1; cope.write_session(sid, st)
+        cope.SWEEP_MARK.unlink(missing_ok=True)
+        cope.sweep_stale_arms()
+        self.assertFalse((root / '.claude' / 'settings.local.json').exists(), 'put back by a sweep, from any window')
+
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))
 

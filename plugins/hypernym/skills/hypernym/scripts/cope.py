@@ -660,7 +660,7 @@ def on_prompt(ev: dict) -> None:
 # puts the file back byte for byte at the compaction (or after 10 minutes). Another window in the project could only
 # be touched if it were itself past that count in those seconds. The pilot's own settings are never changed.
 LOCAL_SETTINGS = Path('.claude') / 'settings.local.json'
-ARM_TIMEOUT = 600
+ARM_TIMEOUT = 120                     # 2026-12-26: a 10-minute leftover reached every FN7 window
 
 
 def handoff_from_reply(path: Path, since: float, root: Path, sid: str) -> bool:
@@ -688,24 +688,56 @@ def handoff_from_reply(path: Path, since: float, root: Path, sid: str) -> bool:
     return False
 
 
-def arm_compaction(root: Path, sid: str, tokens: int) -> None:
+def other_windows(root: Path, sid: str) -> list:
+    """Live Claude Code windows, other than this one, working inside this project (Claude Code's own
+    ~/.claude/sessions/<pid>.json: sessionId, cwd, pid). The project's settings file reaches ALL of them, so cope never
+    arms the compaction while any is open (the pilot: compact settings are individual; 2026-12-26 a leftover arm showed
+    'Context low (0% remaining)' in every FN7 window)."""
+    out = []
+    try:
+        files = list(CLAUDE_SESSIONS.glob('*.json'))
+    except OSError:
+        return ['(unknown)']
+    for f in files:
+        try:
+            j = json.loads(f.read_text())
+            pid = int(j['pid'])
+            if j['sessionId'] == sid:
+                continue
+            os.kill(pid, 0)                                   # alive?
+            cwd = Path(j['cwd']).resolve()
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        r = root.resolve()
+        if cwd == r or r in cwd.parents:
+            out.append(j['name'] if 'name' in j and j['name'] else j['sessionId'][:8])
+    return out
+
+
+def arm_compaction(root: Path, sid: str, tokens: int) -> bool:
     st = read_session(sid)
     if st.get('compact_armed'):
-        return
+        return True
+    others = other_windows(root, sid)
+    if others:
+        st['compact_blocked'] = {'at': time.time(), 'others': others[:6]}
+        write_session(sid, st)
+        return False
     f = root / LOCAL_SETTINGS
     try:
         text = f.read_text() if f.exists() else None
         cur = json.loads(text) if text and text.strip() else {}
     except (OSError, ValueError):
-        return                                         # unreadable: never overwrite it; the pilot can /compact
+        return False                                   # unreadable: never overwrite it; the pilot can /compact
     if not isinstance(cur, dict):
-        return
+        return False
     window = max(100000, int(tokens))
     new = dict(cur, autoCompactEnabled=True, env=dict(cur.get('env') or {}, CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(window)))
     st['compact_armed'] = {'at': time.time(), 'file': str(f), 'before': text, 'window': window}
     write_session(sid, st)
     f.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(f, json.dumps(new, indent=2) + '\n', 0o644)
+    return True
 
 
 def disarm_compaction(sid: str) -> None:
@@ -812,6 +844,30 @@ def on_start(ev: dict) -> None:
     emit('SessionStart', initiation_text(root, ev['session_id'], cfg, armed, armed['danced']),
          f"Cope: the last {armed['lines']} lines (~{armed['tokens_carried']:,} of {kfmt(armed['carry'])} tokens) are "
          "waiting for this window; initiation message sent.")
+
+
+SWEEP_MARK = HOME / 'swept'
+
+
+def sweep_stale_arms(now: float = None) -> None:
+    """Any window puts back a project's settings that some window left armed past ARM_TIMEOUT (at most every 10 s),
+    so a leftover never depends on the window that wrote it ever running again."""
+    now = time.time() if now is None else now
+    try:
+        if SWEEP_MARK.exists() and now - SWEEP_MARK.stat().st_mtime < 10:
+            return
+        private_dir(HOME)
+        SWEEP_MARK.write_text('')
+        files = list(SESSIONS.glob('*.json'))
+    except OSError:
+        return
+    for f in files:
+        try:
+            a = json.loads(f.read_text()).get('compact_armed')
+        except (OSError, ValueError, AttributeError):
+            continue
+        if a and now - a['at'] > ARM_TIMEOUT:
+            disarm_compaction(f.stem)
 
 
 def _stale_arm(sid: str) -> None:
@@ -997,7 +1053,17 @@ def on_stop(ev: dict) -> None:
             handoff_from_reply(Path(ev['transcript_path']), st['fired']['limit'], root, ev['session_id'])
         if fresh and st['armed'] is None:
             tokens = context_tokens(Path(ev['transcript_path'])) or load(ev['session_id'])['limit']
-            arm_compaction(root, ev['session_id'], tokens)
+            if not arm_compaction(root, ev['session_id'], tokens):
+                st = read_session(ev['session_id'])
+                if 'told' not in st['fired'] and st.get('compact_blocked'):
+                    st['fired']['told'] = time.time()
+                    st['fired']['nudged'] = time.time()
+                    write_session(ev['session_id'], st)
+                    others = ', '.join(st['compact_blocked']['others'])
+                    print(json.dumps({'systemMessage': "Cope: the compact dance is done. Other windows are open in this "
+                                      f"project ({others}), and compacting this one by itself would reach them too, so: "
+                                      "type /compact here. The restart and carrying on happen by themselves."}))
+                return
             st = read_session(ev['session_id'])
             if 'nudged' not in st['fired']:
                 # No nudge from here: its request left 21 ms after the setting was written, before Claude Code had
@@ -1032,6 +1098,7 @@ def zone(event: dict, now: float = None) -> str:
     tiny braille sun that grows brighter toward the limit — and bursts, animated, when the limit catches it."""
     import brand
     now = time.time() if now is None else now
+    sweep_stale_arms(now)
     sid = event['session_id'] if 'session_id' in event else ''
     if not sid or killed() or not session_file(sid).exists() or not window_on(sid):
         return ''
