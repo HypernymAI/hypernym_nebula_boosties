@@ -410,6 +410,21 @@ class Relay(unittest.TestCase):
             self.assertLess(time.time() - t, 0.5, 'at once: no waiting')
         self.assertIn('Do the restart now', err.getvalue())
 
+    def test_the_prompt_before_the_compaction_does_not_count_as_typed(self):
+        """Live 2026-12-26: the hook starts before the boundary is written; the prompt from before must not stop it."""
+        ev = self._armed_after_compact()
+        recs = [json.loads(l) for l in self.tp.read_text().splitlines()]
+        b = [i for i, r in enumerate(recs) if r.get('subtype') == 'compact_boundary'][0]
+        self.write([user('Task: count kilo lines'), asst('block 1: 21', 1000)])         # no boundary yet
+        cope.CLAUDE_SESSIONS = self.d / 'claude-sessions'
+        cope.CLAUDE_SESSIONS.mkdir(exist_ok=True)
+        (cope.CLAUDE_SESSIONS / '1.json').write_text(json.dumps({'sessionId': self.sid, 'status': 'idle'}))
+        import threading
+        threading.Timer(0.5, lambda: self.write(recs[b:], 'a')).start()               # Claude Code finishes
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cope.on_wake(ev), 2)
+
     def test_no_wake_when_the_pilot_typed_or_it_already_replied(self):
         for extra in ([user('go.')], [asst('reading', 2000)]):
             ev = self._armed_after_compact(extra)

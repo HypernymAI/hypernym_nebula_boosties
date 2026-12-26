@@ -855,12 +855,15 @@ def on_wake(ev: dict) -> int:
     # boundary: watch for exactly that (every 0.1 s), then wake.
     # Then Claude Code itself says when the window is idle: ~/.claude/sessions/<pid>.json "status" (idle | busy | shell),
     # which it updates live. Wake the moment it is idle; a wake before that is dropped.
+    # Order matters: the hook starts BEFORE Claude Code writes the compaction boundary, so "typed since the compaction"
+    # is only asked once the compaction has finished (asked earlier it sees the prompt from before it; seen live).
     start, finished, seen = time.time(), False, []
     while time.time() - start < 60:
-        if path.exists():
-            if _typed_since_compact(path):
-                return 0
-            finished = finished or _compact_finished(path)
+        if path.exists() and not finished:
+            finished = _compact_finished(path)
+        if finished and _typed_since_compact(path):
+            _wake_log(sid, seen + [('typed or replied first: no wake', None)])
+            return 0
         status = window_status(sid)
         if not seen or seen[-1][1] != status:
             seen.append((round(time.time() - start, 2), status))
