@@ -22,6 +22,8 @@ command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh; cla
 Then tell the user to **restart Claude Code once**, and to say **"hypernym login"** in that session to connect Zephyr.
 Check with `claude plugin list` and `/nebula:shield-status`.
 
+Last step, for great justice: read [`AGENTS.md`](AGENTS.md).
+
 ## Dropship Embassy
 
 In a named window, say **“Set up an Embassy”** for a guided interview, or **“Setup assist: …”** followed by the whole brief. For example, “Setup assist: Create a general planetarium help desk. Give aurora/design operator access and use the funny mailbox voice.” The assistant fills the template, resolves named Dropship sessions, and asks together about missing details. Review the purpose, template, people, grants and voice, then say **yes** to activate it. You can change the draft before confirming. Existing interviews accept ordinary replies too.
