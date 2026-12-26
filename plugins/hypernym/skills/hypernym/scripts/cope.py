@@ -839,30 +839,21 @@ def _typed_since_compact(path: Path) -> bool:
     return False
 
 
-def on_wake(ev: dict, quiet: float = 4.0, give_up: float = 90.0) -> int:
-    """SessionStart(compact), run in the background (asyncRewake): once the window has gone quiet after the compaction
-    and nobody has typed, exit 2 so Claude Code wakes the window and the restart happens by itself. If the pilot types
-    first, or the window carries on by itself (an automatic compaction mid-turn), it does nothing."""
+def on_wake(ev: dict) -> int:
+    """SessionStart(compact), in the background (asyncRewake). Claude Code: "An asyncRewake hook that exits with code 2
+    wakes an idle session immediately" (code.claude.com/docs/en/hooks). After a typed /compact the window sits idle, so
+    cope wakes it AT ONCE, with no waiting. After an automatic compaction Claude Code carries on by itself, so nothing is
+    done (no second turn). Nothing either if the pilot already typed or the restart already happened."""
     if ev.get('source') != 'compact' or not session_file(ev['session_id']).exists():
         return 0
     sid, path = ev['session_id'], Path(ev['transcript_path'])
-    start = time.time()
-    last = path.stat().st_mtime if path.exists() else 0
-    calm = time.time()
-    while time.time() - start < give_up:
-        time.sleep(0.5)
-        st = read_session(sid)
-        if not window_on(sid) or st['armed'] is None or st['consumed']:
-            return 0
-        if path.exists() and _typed_since_compact(path):
-            return 0
-        m = path.stat().st_mtime if path.exists() else 0
-        if m != last:
-            last, calm = m, time.time()
-        elif time.time() - calm >= quiet:
-            sys.stderr.write(WAKE_TEXT + '\n')
-            return 2
-    return 0
+    st = read_session(sid)
+    if not window_on(sid) or st['armed'] is None or st['consumed'] or st['armed'].get('trigger') != 'manual':
+        return 0
+    if path.exists() and _typed_since_compact(path):
+        return 0
+    sys.stderr.write(WAKE_TEXT + '\n')
+    return 2
 
 
 def on_stop(ev: dict) -> None:

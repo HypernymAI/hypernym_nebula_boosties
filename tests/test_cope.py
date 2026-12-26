@@ -402,17 +402,22 @@ class Relay(unittest.TestCase):
         ev = self._armed_after_compact()
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            self.assertEqual(cope.on_wake(ev, quiet=0.6, give_up=5), 2, 'nobody typed: the window is woken')
+            t = time.time()
+            self.assertEqual(cope.on_wake(ev), 2, 'nobody typed: the window is woken')
+            self.assertLess(time.time() - t, 0.5, 'at once: no waiting')
         self.assertIn('Do the restart now', err.getvalue())
 
     def test_no_wake_when_the_pilot_typed_or_it_already_replied(self):
         for extra in ([user('go.')], [asst('reading', 2000)]):
             ev = self._armed_after_compact(extra)
-            self.assertEqual(cope.on_wake(ev, quiet=0.6, give_up=3), 0, extra)
+            self.assertEqual(cope.on_wake(ev), 0, extra)
         ev = self._armed_after_compact()
         st = cope.read_session(self.sid); st['consumed'] = True; cope.write_session(self.sid, st)
-        self.assertEqual(cope.on_wake(ev, quiet=0.6, give_up=3), 0, 'already restarted')
-        self.assertEqual(cope.on_wake(dict(ev, source='resume'), quiet=0.6, give_up=3), 0, 'only after a compaction')
+        self.assertEqual(cope.on_wake(ev), 0, 'already restarted')
+        self.assertEqual(cope.on_wake(dict(ev, source='resume')), 0, 'only after a compaction')
+        ev = self._armed_after_compact()
+        st = cope.read_session(self.sid); st['armed']['trigger'] = 'auto'; cope.write_session(self.sid, st)
+        self.assertEqual(cope.on_wake(ev), 0, 'an automatic compaction carries on by itself: no second turn')
 
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))
