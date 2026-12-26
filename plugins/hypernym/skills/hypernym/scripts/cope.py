@@ -1019,3 +1019,43 @@ def on_stop(ev: dict) -> None:
         return
     st['consumed'] = True
     write_session(ev['session_id'], st)
+
+
+# ------------------------------------------------------------------------------------- the status line zone (2026-12-26)
+def _short(n: int) -> str:
+    return f"{n / 1_000_000:.2f}M".replace('.00M', 'M') if n >= 1_000_000 else f"{round(n / 1000)}k"
+
+
+def zone(event: dict, now: float = None) -> str:
+    """Cope's spot on the status line, for THIS window ('' when cope is off here). A new session first shows the tokens
+    used and the limit either side of the recycle icon; they fold away (brand.intro_progress / morph) to the icon and a
+    tiny braille sun that grows brighter toward the limit — and bursts, animated, when the limit catches it."""
+    import brand
+    now = time.time() if now is None else now
+    sid = event['session_id'] if 'session_id' in event else ''
+    if not sid or killed() or not session_file(sid).exists() or not window_on(sid):
+        return ''
+    cfg, st = load(sid), read_session(sid)
+    tp = event['transcript_path'] if 'transcript_path' in event and isinstance(event['transcript_path'], str) else ''
+    tokens = context_tokens(Path(tp)) if tp else None
+    mark = brand.icon(brand.COPE_ICON)
+    hit = st['fired']['limit'] if 'limit' in st['fired'] else None
+    spark = brand.burst(now - hit) if hit else None
+    light = spark if spark is not None else brand.sun((tokens or 0) / cfg['limit'])
+    intro = brand.intro_progress(f"intro:{sid}", now)
+    if intro is not None and intro >= 1:
+        return mark + light
+    used, cap = (_short(tokens) if tokens is not None else '…'), _short(cfg['limit'])
+    fade = 0.0 if intro is None else intro                      # the numbers fade out whole (never a cut number)
+    blue = brand._blend(brand.COPE_ICON[0][0][1], (40, 40, 44), fade)
+    green = brand._blend(brand.COPE_ICON[0][2][1], (40, 40, 44), fade)
+    left = f"\x1b[38;2;{blue[0]};{blue[1]};{blue[2]}m{used}{brand.RESET} "
+    right = f" \x1b[38;2;{green[0]};{green[1]};{green[2]}m{cap}{brand.RESET}"
+    return left + mark + right + ' ' + light
+
+
+if __name__ == '__main__' and sys.argv[1:] == ['zone']:
+    try:
+        print(zone(json.load(sys.stdin)))
+    except Exception:                                           # the status line never shows a traceback
+        pass

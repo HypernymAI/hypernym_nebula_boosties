@@ -30,8 +30,9 @@ A part that fails shows "✖ <plugin>: <reason>" — never a blank line.
 DROPSHIP (v15): when hypernym is installed and its scripts carry dropship.py, Dropship's row (Neptune + who is here on
 the home network / distant relays + the latest message) rides the logo's TOP row (v14 put it on a line above the
 logo — the pilot: "it needs to be on the top line, not above the top line"). Empty when Dropship is off.
-COPE (v16): when cope is on for THIS window (~/.hypernym/cope/sessions/<session>.json "on": true), its recycle icon
-(brand.COPE_ICON, royal blue to green) sits on the middle row just before the wings and HYPERNYM.ai.
+COPE (v16-17): when cope is on for THIS window, its zone (`cope.py zone`: at a new session the tokens used and the
+limit either side of the recycle icon, fading to the icon and a tiny braille sun that brightens toward the limit and
+bursts when the limit catches it) sits on the middle row just before the wings and HYPERNYM.ai.
 NO .get(). Imports at top.
 """
 import json
@@ -45,10 +46,10 @@ sys.dont_write_bytecode = True      # a cache file written into Codex's plugin c
 import time
 from pathlib import Path
 
-from brand import COPE_ICON, icon, logo, wings_icon
+from brand import icon, logo, wings_icon
 from termbg import background
 
-VERSION = 16                                   # a newer copy is never overwritten by an older one (refresh)
+VERSION = 17                                   # a newer copy is never overwritten by an older one (refresh)
 MARKETPLACE = 'hypernym-nebula'                # the shield's home (public)
 MARKETPLACES = ('hypernym-nebula', 'hypernym-nebula-pro')    # either plugin is found under either name
 HOME = {'nebula': 'hypernym-nebula', 'hypernym': 'hypernym-nebula-pro'}   # where each one is installed FROM
@@ -181,8 +182,14 @@ def compose(event: str) -> list:
         p.stdin.write(event)                      # small (a few KB): fits the pipe, so both parts start at once
         p.stdin.close()
         procs[name] = p
-    ship = None
+    ship = zone = None
     for name, root in active:
+        cope_py = root / 'skills' / 'hypernym' / 'scripts' / 'cope.py'
+        if name == 'hypernym' and cope_py.exists():
+            zone = subprocess.Popen([sys.executable, str(cope_py), 'zone'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True, start_new_session=True)
+            zone.stdin.write(event)
+            zone.stdin.close()
         script = root / 'skills' / 'hypernym' / 'scripts' / 'dropship.py'
         if name == 'hypernym' and script.exists():
             ship = subprocess.Popen([sys.executable, str(script), 'row'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -211,20 +218,15 @@ def compose(event: str) -> list:
                 top = [f"✖ dropship: {last_words(ship.stderr.read())}"]
         except subprocess.TimeoutExpired:
             (os.killpg(ship.pid, signal.SIGTERM) if hasattr(os, 'killpg') else ship.kill())
+    cope = ''
+    if zone is not None:
+        try:
+            if zone.wait(timeout=max(0.05, deadline - time.monotonic())) == 0:
+                cope = zone.stdout.read().strip()
+        except subprocess.TimeoutExpired:
+            (os.killpg(zone.pid, signal.SIGTERM) if hasattr(os, 'killpg') else zone.kill())
     return layout(out['nebula'] if 'nebula' in out else [],
-                  '  '.join(out['hypernym']) if 'hypernym' in out else '', time.time(), top[0] if top else '',
-                  cope_on(event))
-
-
-def cope_on(event: str) -> bool:
-    """Is cope switched on for this window? (Its own per-window record; nothing is shown when it is off or unknown.)"""
-    try:
-        sid = json.loads(event)['session_id']
-    except (ValueError, KeyError, TypeError):
-        return False
-    f = Path.home() / '.hypernym' / 'cope' / 'sessions' / (re.sub(r'[^A-Za-z0-9_.-]', '_', str(sid)) + '.json')
-    st = load_json(f)
-    return 'on' in st and st['on'] is True
+                  '  '.join(out['hypernym']) if 'hypernym' in out else '', time.time(), top[0] if top else '', cope)
 
 
 def claude_installed_copy() -> bool:
@@ -284,7 +286,7 @@ def plain(shield: list, zephyr: str, ship: str = '') -> list:
     return rows
 
 
-def layout(shield: list, zephyr: str, now: float, ship: str = '', cope: bool = False) -> list:
+def layout(shield: list, zephyr: str, now: float, ship: str = '', cope: str = '') -> list:
     b = brand_cfg()
     if b['enabled'] is not True:
         return plain(shield, zephyr, ship)
@@ -303,7 +305,7 @@ def layout(shield: list, zephyr: str, now: float, ship: str = '', cope: bool = F
     if b['icons'] is True:
         word = icon(wings_icon(b['wings'])) + ' ' + word          # the chosen wings (contact sheet #)
     if cope:
-        word = icon(COPE_ICON) + ' ' + word                        # cope is on for this window
+        word = cope + ' ' + word                                   # cope's zone, when it is on for this window
     k = (len(rows) - 1) // 2                                       # mid 3 rows → 1 · compact 1 → 0
     lines = list(rows)
     lines[k] = '  '.join([lines[k]] + list(shield) + [word])

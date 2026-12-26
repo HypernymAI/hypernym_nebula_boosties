@@ -351,3 +351,74 @@ def wings_icon(n: int):
         else:
             cells.append((ch, WING_MID))
     return (tuple(cells),)
+
+
+# ------------------------------------------------------------------------------- intro, morph, sun and burst (2026-12-26)
+# The pilot: "it says the words and then gracefully morphs into the icons every new session, that is there once"; the
+# numbers go after the phase-out; cope's zone first shows the token counts either side, then folds to its icon and a tiny
+# braille sun that grows brighter toward the limit, and bursts, animated, when the limit catches it.
+INTRO_DIR = Path.home() / '.hypernym-nebula' / 'intro'
+INTRO_WORDS_S, INTRO_MORPH_S = 30.0, 5.0
+DUST = '⠂⠄⠁⠈⠐⠠'
+
+
+def intro_progress(key: str, now: float, state_dir: Path = None):
+    """None while the words show (the first INTRO_WORDS_S after this key — a session — is first seen), then the morph's
+    progress 0..1 over INTRO_MORPH_S, then 1.0 for good. One tiny file per key holds the first sighting."""
+    state_dir = INTRO_DIR if state_dir is None else state_dir
+    kid = hashlib.sha256(key.encode()).hexdigest()[:24]
+    f = state_dir / kid
+    try:
+        first = float(f.read_text())
+    except (OSError, ValueError):
+        first = now
+        try:
+            state_dir.mkdir(parents=True, exist_ok=True)
+            f.write_text(repr(now))
+            for old in state_dir.iterdir():                     # tidy: sessions older than two weeks
+                if now - old.stat().st_mtime > 14 * 86400:
+                    old.unlink()
+        except OSError:
+            return 1.0                                          # cannot remember: skip the intro, never repeat it
+    t = now - first
+    if t < INTRO_WORDS_S:
+        return None
+    return min(1.0, (t - INTRO_WORDS_S) / INTRO_MORPH_S)
+
+
+def morph(word: str, glyph: str, p, now: float) -> str:
+    """The word at p None/0, the glyph at p 1; between, the letters fall away from the left as the glyph's characters
+    arrive, with a speck of braille dust at the seam (plain text: the caller colours it)."""
+    if p is None or p <= 0:
+        return word
+    if p >= 1:
+        return glyph
+    shown = int(round(len(glyph) * p))
+    left = int(round(len(word) * (1 - p)))
+    dust = DUST[int(now * 3) % len(DUST)] if 0 < left else ''
+    return glyph[:shown] + dust + word[len(word) - left:]
+
+
+SUN = '⠂⠆⠖⠶⡶⣶⣾⣿'                                              # a speck → a full disc
+
+
+def sun(frac: float) -> str:
+    """One braille character that grows and brightens as the window nears its limit (frac = tokens / limit)."""
+    f = max(0.0, min(1.0, frac))
+    ch = SUN[min(len(SUN) - 1, int(f * len(SUN)))]
+    c = _blend((70, 60, 30), (255, 236, 150), f ** 1.5)
+    return f'\x1b[38;2;{c[0]};{c[1]};{c[2]}m{ch}{RESET}'
+
+
+BURST = (('⣿', (255, 255, 230)), ('⢴⣿⡦', (255, 230, 120)), ('⡪⢾⡷⢕', (255, 170, 60)), ('⠊⠁ ⠈⠑', (230, 90, 40)),
+         ('⠁  ⠈', (120, 60, 40)))
+BURST_S = 0.9                                                   # per frame: five frames, about 4.5 s
+
+
+def burst(since: float):
+    """The sun's explosion when the limit catches it: a frame per BURST_S after `since`, then None (done)."""
+    i = int(since / BURST_S)
+    if since < 0 or i >= len(BURST):
+        return None
+    ch, c = BURST[i]
+    return f'\x1b[38;2;{c[0]};{c[1]};{c[2]}m{ch}{RESET}'

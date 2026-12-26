@@ -1,6 +1,7 @@
 """Cope: every hook through its real entry point (stdin JSON → stdout), on fixture transcripts.
 HOME and DROPSHIP_HOME point at a temp dir BEFORE anything is imported, so nothing touches the real ~/.hypernym."""
 import json
+import re
 import time
 import contextlib
 import io
@@ -483,6 +484,21 @@ class Relay(unittest.TestCase):
         st = cope.read_session(self.sid); st['armed']['trigger'] = 'auto'; cope.write_session(self.sid, st)
         self.write([asst('carried on by itself', 2000)], 'a')
         self.assertEqual(cope.on_wake(ev), 0, 'an automatic compaction that carries on by itself: no second turn')
+
+    def test_the_status_line_zone(self):
+        import brand
+        brand.INTRO_DIR = self.d / 'intro'
+        ev = {'session_id': 'w-zone', 'transcript_path': str(self.tp), 'cwd': str(self.proj)}
+        plain = lambda z: re.sub(r'\x1b\[[0-9;]*m', '', z)
+        self.assertEqual(cope.zone(ev), '', 'off: nothing on the status line')
+        cope.command({'prompt': 'hypernym cope on 920k 4k', 'session_id': 'w-zone', 'cwd': str(self.proj), 'transcript_path': ''})
+        self.write([user('hi'), asst('a', 460000)])
+        t = time.time()
+        self.assertEqual(plain(cope.zone(ev, t)), '460k ⡮⣉⡺ 920k ⡶', 'a new session: tokens either side, then the sun')
+        self.assertEqual(plain(cope.zone(ev, t + 40)), '⡮⣉⡺⡶', 'after the intro: the icon and the sun')
+        st = cope.read_session('w-zone'); st['fired']['limit'] = t + 40; cope.write_session('w-zone', st)
+        self.assertEqual(plain(cope.zone(ev, t + 41)), '⡮⣉⡺⢴⣿⡦', 'caught: the sun bursts')
+        self.assertEqual(plain(cope.zone(ev, t + 50)), '⡮⣉⡺⡶', 'and settles back')
 
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))
