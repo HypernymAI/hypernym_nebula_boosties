@@ -30,6 +30,8 @@ A part that fails shows "✖ <plugin>: <reason>" — never a blank line.
 DROPSHIP (v15): when hypernym is installed and its scripts carry dropship.py, Dropship's row (Neptune + who is here on
 the home network / distant relays + the latest message) rides the logo's TOP row (v14 put it on a line above the
 logo — the pilot: "it needs to be on the top line, not above the top line"). Empty when Dropship is off.
+COPE (v16): when cope is on for THIS window (~/.hypernym/cope/sessions/<session>.json "on": true), its recycle icon
+(brand.COPE_ICON, royal blue to green) sits on the middle row just before the wings and HYPERNYM.ai.
 NO .get(). Imports at top.
 """
 import json
@@ -43,10 +45,10 @@ sys.dont_write_bytecode = True      # a cache file written into Codex's plugin c
 import time
 from pathlib import Path
 
-from brand import icon, logo, wings_icon
+from brand import COPE_ICON, icon, logo, wings_icon
 from termbg import background
 
-VERSION = 15                                   # a newer copy is never overwritten by an older one (refresh)
+VERSION = 16                                   # a newer copy is never overwritten by an older one (refresh)
 MARKETPLACE = 'hypernym-nebula'                # the shield's home (public)
 MARKETPLACES = ('hypernym-nebula', 'hypernym-nebula-pro')    # either plugin is found under either name
 HOME = {'nebula': 'hypernym-nebula', 'hypernym': 'hypernym-nebula-pro'}   # where each one is installed FROM
@@ -210,7 +212,19 @@ def compose(event: str) -> list:
         except subprocess.TimeoutExpired:
             (os.killpg(ship.pid, signal.SIGTERM) if hasattr(os, 'killpg') else ship.kill())
     return layout(out['nebula'] if 'nebula' in out else [],
-                  '  '.join(out['hypernym']) if 'hypernym' in out else '', time.time(), top[0] if top else '')
+                  '  '.join(out['hypernym']) if 'hypernym' in out else '', time.time(), top[0] if top else '',
+                  cope_on(event))
+
+
+def cope_on(event: str) -> bool:
+    """Is cope switched on for this window? (Its own per-window record; nothing is shown when it is off or unknown.)"""
+    try:
+        sid = json.loads(event)['session_id']
+    except (ValueError, KeyError, TypeError):
+        return False
+    f = Path.home() / '.hypernym' / 'cope' / 'sessions' / (re.sub(r'[^A-Za-z0-9_.-]', '_', str(sid)) + '.json')
+    st = load_json(f)
+    return 'on' in st and st['on'] is True
 
 
 def claude_installed_copy() -> bool:
@@ -270,7 +284,7 @@ def plain(shield: list, zephyr: str, ship: str = '') -> list:
     return rows
 
 
-def layout(shield: list, zephyr: str, now: float, ship: str = '') -> list:
+def layout(shield: list, zephyr: str, now: float, ship: str = '', cope: bool = False) -> list:
     b = brand_cfg()
     if b['enabled'] is not True:
         return plain(shield, zephyr, ship)
@@ -288,6 +302,8 @@ def layout(shield: list, zephyr: str, now: float, ship: str = '') -> list:
     rows, word = logo(now, bg, mode, alpha, b['mark'])
     if b['icons'] is True:
         word = icon(wings_icon(b['wings'])) + ' ' + word          # the chosen wings (contact sheet #)
+    if cope:
+        word = icon(COPE_ICON) + ' ' + word                        # cope is on for this window
     k = (len(rows) - 1) // 2                                       # mid 3 rows → 1 · compact 1 → 0
     lines = list(rows)
     lines[k] = '  '.join([lines[k]] + list(shield) + [word])

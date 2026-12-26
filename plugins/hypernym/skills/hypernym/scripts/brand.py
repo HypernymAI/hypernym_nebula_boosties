@@ -146,6 +146,22 @@ MINI_H_ICON = ((('⠸', (84, 151, 219)), ('⠅', (176, 216, 147)), ('⠇', (255,
 #                     puffy brackets), ʚɞ loops ⠪⠆⠰⠕ (tiny hearts). previews/wings2_tiers_CHOSEN.png
 WINGS_ICON = ((('⠝', (205, 222, 255)), ('⠆', (205, 222, 255)), ('⠰', (255, 210, 222)), ('⠫', (255, 210, 222))),)
 ZEPHYR_ICON = ((('⢤', (255, 92, 170)), ('⣶', (232, 24, 128)), ('⡾', (190, 60, 200))),)
+#   COPE    .###.#  (2026-12-26, pilot: "a royal blue braille recycle icon, maybe half blue half green") a loop with
+#           #...##  its two arrowheads at opposite corners (top right, bottom left), chasing each other round.
+#           ##...#  Royal blue · blue-green · green. Shown before the wings when cope is on for that window.
+#           #.###.
+COPE_ICON = ((('⡮', (65, 105, 225)), ('⣉', (52, 150, 175)), ('⡺', (40, 190, 110))),)
+# The shield's four behaviours as pictures, not words (2026-12-26, pilot: "make the shield not words anymore"). Each is
+# 6x4 dots; the badge colours them by level like the words before them.
+#   confess   .####.  a speech bubble with its tail     handback  .#....  a return arrow (handed back)
+#             #....#                                              ######
+#             .####.                                              .#...#
+#             .#....                                              ....##
+#   claim     ####..  a flag planted on a pole          repeat    .###..  a loop going round again
+#             ######                                              #...##
+#             #.....                                              #..###
+#             #.....                                              .###..
+SHIELD_CLASS_ICONS = {'confession': '⢪⠭⠕', 'handback': '⠺⠒⣲', 'claim': '⡟⠛⠒', 'repetition': '⢎⣩⠶'}
 GRAPHITE = (0x80, 0x84, 0x8a)                                  # '.ai' suffix colour (pilot, S26i)
 SLOT_S, JITTER_S, APPEAR_S = 40, 20, 6
 SHINY_ONE_IN = 5
