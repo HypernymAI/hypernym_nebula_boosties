@@ -302,7 +302,7 @@ class Relay(unittest.TestCase):
         self.assertEqual(cur['env']['CLAUDE_CODE_AUTO_COMPACT_WINDOW'], '120000')
         self.assertEqual((cur['env']['KEEP'], cur['permissions']), ('1', {'allow': ['Bash(ls:*)']}))
         self.assertTrue(cur['autoCompactEnabled'])
-        cope.disarm_compaction(sid)                                     # (on_precompact does this first)
+        cope.disarm_compaction(sid)                                     # (SessionStart(compact) does this)
         self.assertEqual(local.read_text(), original, 'put back byte for byte')
         self.assertIsNone(cope.read_session(sid)['compact_armed'])
 
@@ -425,6 +425,14 @@ class Relay(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(cope.on_wake(ev), 2)
 
+    def test_one_wake_even_with_two_hooks_carrying_it(self):
+        ev = self._armed_after_compact()
+        cope.CLAUDE_SESSIONS = self.d / 'claude-sessions'
+        cope.CLAUDE_SESSIONS.mkdir(exist_ok=True)
+        (cope.CLAUDE_SESSIONS / '1.json').write_text(json.dumps({'sessionId': self.sid, 'status': 'idle'}))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual((cope.on_wake(ev), cope.on_wake(ev)), (2, 0), 'the second hook stands down')
+
     def test_no_wake_when_the_pilot_typed_or_it_already_replied(self):
         for extra in ([user('go.')], [asst('reading', 2000)]):
             ev = self._armed_after_compact(extra)
@@ -435,7 +443,8 @@ class Relay(unittest.TestCase):
         self.assertEqual(cope.on_wake(dict(ev, source='resume')), 0, 'only after a compaction')
         ev = self._armed_after_compact()
         st = cope.read_session(self.sid); st['armed']['trigger'] = 'auto'; cope.write_session(self.sid, st)
-        self.assertEqual(cope.on_wake(ev), 0, 'an automatic compaction carries on by itself: no second turn')
+        self.write([asst('carried on by itself', 2000)], 'a')
+        self.assertEqual(cope.on_wake(ev), 0, 'an automatic compaction that carries on by itself: no second turn')
 
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))

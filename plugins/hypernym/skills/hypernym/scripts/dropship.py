@@ -3487,6 +3487,21 @@ def listen_hook(raw: str) -> int:
         return 0
 
 
+def _cope_wake(ev: dict) -> int:
+    """After a compaction, cope's wake rides on this hook too: it is in every window, also those opened before cope's own
+    wake hook existed (Claude Code reads a window's hook list once, at its start). Returns 2 with the wake written."""
+    if ev.get('source') != 'compact' or os.environ.get('HYPERNYM_COPE') == '0':
+        return 0
+    try:
+        import cope
+        if cope.in_codex(ev) or 'cwd' not in ev or 'transcript_path' not in ev:
+            return 0
+        return 2 if cope.on_wake(ev) == 2 else 0
+    except Exception as e:                                # cope must never stop the mail listener
+        log(f'cope wake skipped: {e}')
+        return 0
+
+
 def _listen_hook(raw: str) -> int:
     """Claude Code SessionStart / Stop hook with asyncRewake: wait in the background for this session's mail, then
     exit 2 so Claude Code wakes the session with it (no Bash task, and it starts by itself after `claude --resume`).
@@ -3496,6 +3511,8 @@ def _listen_hook(raw: str) -> int:
         sid = str(ev['session_id'])
     except (ValueError, KeyError, TypeError):
         return 0
+    if _cope_wake(ev) == 2:
+        return 2                                          # the window wakes for its restart; Stop re-arms the listener
     if not config()['enabled']:
         return 0
     rec = session_record(sid)

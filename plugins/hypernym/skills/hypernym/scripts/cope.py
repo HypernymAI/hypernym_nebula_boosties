@@ -760,8 +760,9 @@ def watch(ev: dict, event_name: str) -> None:
 
 
 def on_precompact(ev: dict) -> None:
-    if session_file(ev['session_id']).exists():
-        disarm_compaction(ev['session_id'])           # first: the project's settings go back before anything else
+    # The project's settings are NOT put back here: Claude Code re-reads them during the compaction, and with cope's
+    # setting already gone it quietly called the compaction off (seen live 2026-12-26: PreCompact ran, no boundary,
+    # ever). They go back at SessionStart(compact), once the compaction has landed, or after ARM_TIMEOUT.
     if not session_file(ev['session_id']).exists() or not window_on(ev['session_id']):
         return
     cfg = load(ev['session_id'])
@@ -848,7 +849,7 @@ def on_wake(ev: dict) -> int:
         return 0
     sid, path = ev['session_id'], Path(ev['transcript_path'])
     st = read_session(sid)
-    if not window_on(sid) or st['armed'] is None or st['consumed'] or st['armed'].get('trigger') != 'manual':
+    if not window_on(sid) or st['armed'] is None or st['consumed']:
         return 0
     # Claude Code runs this hook BEFORE the compaction is finished, and a wake that arrives while the window is busy is
     # lost (seen live 2026-12-26). The compaction is finished when Claude Code writes its "Compacted" line after the
@@ -867,13 +868,11 @@ def on_wake(ev: dict) -> int:
         status = window_status(sid)
         if not seen or seen[-1][1] != status:
             seen.append((round(time.time() - start, 2), status))
-        if finished and status in ('idle', 'shell'):
-            _wake_log(sid, seen)
+        if finished and (status in ('idle', 'shell') or (status is None and time.time() - start > 6)):
+            if not _claim_wake(sid, st['armed']['at']):           # two hooks can carry the wake; one wakes
+                return 0
+            _wake_log(sid, seen + ([] if status else [('no status file', None)]))
             sys.stderr.write(WAKE_TEXT + '\n')
-            return 2
-        if finished and status is None and time.time() - start > 6:
-            _wake_log(sid, seen + [('no status file', None)])
-            sys.stderr.write(WAKE_TEXT + '\n')     # an older Claude Code without the file: after a safe pause
             return 2
         time.sleep(0.1)
     _wake_log(sid, seen + [('gave up', None)])
@@ -881,6 +880,21 @@ def on_wake(ev: dict) -> int:
 
 
 CLAUDE_SESSIONS = Path.home() / '.claude' / 'sessions'
+
+
+def _claim_wake(sid: str, armed_at: float) -> bool:
+    """Exactly one wake per compaction: Dropship's listener hook (in every window, even one opened before cope's own wake
+    hook existed — Claude Code never re-reads hook lists in a running window, checked live) and cope's own hook both
+    carry it; whichever claims first wakes the window."""
+    f = HOME / 'wakes' / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', sid)}-{int(armed_at)}"
+    try:
+        private_dir(f.parent)
+        os.close(os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        return True
+    except FileExistsError:
+        return False
+    except OSError:
+        return True
 
 
 def window_status(sid: str):
