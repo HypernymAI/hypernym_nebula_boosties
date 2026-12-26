@@ -850,10 +850,31 @@ def on_wake(ev: dict) -> int:
     st = read_session(sid)
     if not window_on(sid) or st['armed'] is None or st['consumed'] or st['armed'].get('trigger') != 'manual':
         return 0
-    if path.exists() and _typed_since_compact(path):
-        return 0
-    sys.stderr.write(WAKE_TEXT + '\n')
-    return 2
+    # Claude Code runs this hook BEFORE the compaction is finished, and a wake that arrives while the window is busy is
+    # lost (seen live 2026-12-26). The compaction is finished when Claude Code writes its "Compacted" line after the
+    # boundary: watch for exactly that (every 0.1 s), then wake.
+    start = time.time()
+    while time.time() - start < 60:
+        if path.exists():
+            if _typed_since_compact(path):
+                return 0
+            if _compact_finished(path):
+                time.sleep(0.3)
+                sys.stderr.write(WAKE_TEXT + '\n')
+                return 2
+        time.sleep(0.1)
+    return 0
+
+
+def _compact_finished(path: Path) -> bool:
+    recs, _ = tail_records(path, 2 * 1024 * 1024)
+    for r in reversed(recs):
+        if _is_boundary(r):
+            return False
+        c = (r.get('message') or {}).get('content') if r.get('type') == 'user' and isinstance(r.get('message'), dict) else None
+        if isinstance(c, str) and '<local-command-stdout>' in c and 'Compacted' in c:
+            return True
+    return False
 
 
 def on_stop(ev: dict) -> None:
