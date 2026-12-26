@@ -241,9 +241,9 @@ class Relay(unittest.TestCase):
         cope.write_session(self.sid, st)
         self.wdir().mkdir(parents=True, exist_ok=True)
         (self.wdir() / 'handoff.md').write_text('## MUST READ\n- CLAUDE.md\n')
-        out = json.loads(self.hook('stop', hook_event_name='Stop'))                       # danced: armed, one nudge
-        self.assertIn('Continue exactly the work', out['reason'])
-        self.assertEqual(self.hook('stop', hook_event_name='Stop'), '')                   # and only one
+        self.assertEqual(self.hook('stop', hook_event_name='Stop'), '', 'danced: armed, and the turn ends')
+        self.assertTrue(cope.read_session(self.sid)['compact_armed'])
+        self.assertEqual(self.hook('stop', hook_event_name='Stop'), '')
 
     def test_codex_and_kill_switch_are_silent(self):
         self.say('hypernym cope on')
@@ -321,7 +321,7 @@ class Relay(unittest.TestCase):
             cope.on_stop(dict(ev, hook_event_name='Stop'))
         self.assertIn('/abs/doc.md', (cope.cope_dir(root, sid) / cope.HANDOFF).read_text(), 'saved by cope, not by a tool')
         self.assertTrue(cope.read_session(sid)['compact_armed'], 'armed')
-        self.assertIn('Continue exactly the work', json.loads(out.getvalue())['reason'], 'one nudge so it compacts')
+        self.assertEqual(out.getvalue(), '', 'no instant nudge: it comes once the setting is picked up')
         cope.disarm_compaction(sid)
 
     def test_sent_back_then_dances_then_compacts(self):
@@ -340,9 +340,9 @@ class Relay(unittest.TestCase):
         self.write([user('hi'), asst('a', 120000), dance])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            cope.on_stop(ev)                                            # danced: armed and nudged
+            cope.on_stop(ev)                                            # danced: armed
         self.assertTrue(cope.read_session(sid)['compact_armed'])
-        self.assertIn('Continue exactly the work', json.loads(out.getvalue())['reason'])
+        self.assertEqual(out.getvalue(), '')
         cope.disarm_compaction(sid)
 
     def test_no_settings_file_before_means_none_after_and_a_stale_arm_is_undone(self):
@@ -432,6 +432,28 @@ class Relay(unittest.TestCase):
         (cope.CLAUDE_SESSIONS / '1.json').write_text(json.dumps({'sessionId': self.sid, 'status': 'idle'}))
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual((cope.on_wake(ev), cope.on_wake(ev)), (2, 0), 'the second hook stands down')
+
+    def test_the_nudge_comes_after_the_setting_is_picked_up_and_only_once(self):
+        root, sid = self.proj, self.sid
+        cope.command({'prompt': 'hypernym cope on 100k 4k', 'session_id': sid, 'cwd': str(root), 'transcript_path': ''})
+        cope.arm_compaction(root, sid, 120000)
+        cope.CLAUDE_SESSIONS = self.d / 'claude-sessions'
+        cope.CLAUDE_SESSIONS.mkdir(exist_ok=True)
+        (cope.CLAUDE_SESSIONS / '1.json').write_text(json.dumps({'sessionId': sid, 'status': 'idle'}))
+        local = str(root / '.claude' / 'settings.local.json')
+        ev = {'session_id': sid, 'cwd': str(root), 'transcript_path': str(self.tp)}
+        self.assertEqual(cope.on_nudge(dict(ev, hook_event_name='ConfigChange', file_path='/other/settings.json')), 0,
+                         'another file changing is not the signal')
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            t = time.time()
+            self.assertEqual(cope.on_nudge(dict(ev, hook_event_name='ConfigChange', file_path=local)), 2)
+            self.assertLess(time.time() - t, 0.5, 'at once when the window is idle')
+            self.assertEqual(cope.on_nudge(dict(ev, hook_event_name='Stop'), margin=1.5), 0, 'the listener stands down')
+        self.assertIn('Continue exactly the work', err.getvalue())
+        cope.disarm_compaction(sid)
+        self.assertEqual(cope.on_nudge(dict(ev, hook_event_name='ConfigChange', file_path=local)), 0,
+                         'putting the file back is not a reason to nudge')
 
     def test_no_wake_when_the_pilot_typed_or_it_already_replied(self):
         for extra in ([user('go.')], [asst('reading', 2000)]):

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cope hook entry (Claude Code only; registered in hooks/claude_wake.json, which Codex never reads).
 
-    cope_hook.py prompt | tool | precompact | start | stop | wake   < hook event JSON
-    (wake runs in the background with asyncRewake: exit 2 wakes the window after a compaction)
+    cope_hook.py prompt | tool | precompact | start | stop | wake | config   < hook event JSON
+    (wake and config run in the background with asyncRewake: exit 2 wakes the window)
 
 Quiet in Codex (PLUGIN_ROOT set, or a ~/.codex transcript) and when HYPERNYM_COPE=0. Never blocks; any error is
 logged to ~/.hypernym/cope/errors.log and the hook exits 0, so the user's turn is never interrupted.
@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cope  # noqa: E402
 
 HANDLERS = {'prompt': cope.on_prompt, 'tool': lambda ev: cope.watch(ev, 'PostToolUse'),
-            'precompact': cope.on_precompact, 'start': cope.on_start, 'stop': cope.on_stop, 'wake': cope.on_wake}
+            'precompact': cope.on_precompact, 'start': cope.on_start, 'stop': cope.on_stop, 'wake': cope.on_wake,
+            'config': cope.on_nudge}
 
 
 def main() -> int:
@@ -35,7 +36,7 @@ def main() -> int:
         return 0
     try:
         code = HANDLERS[sys.argv[1]](ev)
-        return 2 if sys.argv[1] == 'wake' and code == 2 else 0
+        return 2 if sys.argv[1] in ('wake', 'config') and code == 2 else 0
     except Exception:
         try:
             cope.private_dir(cope.HOME)

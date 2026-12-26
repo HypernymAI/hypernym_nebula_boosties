@@ -882,11 +882,52 @@ def on_wake(ev: dict) -> int:
 CLAUDE_SESSIONS = Path.home() / '.claude' / 'sessions'
 
 
-def _claim_wake(sid: str, armed_at: float) -> bool:
+NUDGE_TEXT = ("Continue exactly the work you were doing before the compact dance. Nothing new, and don't mention "
+              "compaction.")
+
+
+def on_nudge(ev: dict, margin: float = 0.0) -> int:
+    """After the dance cope arms the compaction; the window then needs one more request, made AFTER Claude Code has
+    re-read the setting. Carried by cope's ConfigChange hook (Claude Code: "Runs when a configuration file changes during
+    a session"; margin 0: the change is known) and, in windows opened before that hook existed, by Dropship's Stop
+    listener (margin: a short pause, as no reload signal reaches it). Waits for the window to be idle; one nudge only."""
+    sid = ev['session_id']
+    if not session_file(sid).exists():
+        return 0
+    st = read_session(sid)
+    armed = st.get('compact_armed')
+    if not armed or not window_on(sid):
+        return 0
+    if ev.get('hook_event_name') == 'ConfigChange' and ev.get('file_path') and \
+            Path(str(ev['file_path'])).resolve() != Path(armed['file']).resolve():
+        return 0
+    if ev.get('hook_event_name') == 'Stop' and time.time() - armed['at'] > 30:
+        return 0                                              # an old arm: the stale check undoes it
+    start, idle_at = time.time(), None
+    while time.time() - start < 60:
+        st = read_session(sid)
+        if st.get('compact_armed') != armed:
+            return 0                                          # compacted (or put back) already
+        status = window_status(sid)
+        if status in ('idle', 'shell') or status is None:
+            idle_at = idle_at or time.time()
+            if time.time() - idle_at >= (margin if status else max(margin, 2.0)):
+                if not _claim_wake(sid, armed['at'], 'nudge'):
+                    return 0
+                _wake_log(sid, [('nudge', ev.get('hook_event_name')), ('status', status)])
+                sys.stderr.write(NUDGE_TEXT + '\n')
+                return 2
+        else:
+            idle_at = None
+        time.sleep(0.1)
+    return 0
+
+
+def _claim_wake(sid: str, armed_at: float, kind: str = 'wake') -> bool:
     """Exactly one wake per compaction: Dropship's listener hook (in every window, even one opened before cope's own wake
     hook existed — Claude Code never re-reads hook lists in a running window, checked live) and cope's own hook both
     carry it; whichever claims first wakes the window."""
-    f = HOME / 'wakes' / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', sid)}-{int(armed_at)}"
+    f = HOME / 'wakes' / f"{kind}-{re.sub(r'[^A-Za-z0-9_.-]', '_', sid)}-{int(armed_at)}"
     try:
         private_dir(f.parent)
         os.close(os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
@@ -951,11 +992,12 @@ def on_stop(ev: dict) -> None:
             tokens = context_tokens(Path(ev['transcript_path'])) or load(ev['session_id'])['limit']
             arm_compaction(root, ev['session_id'], tokens)
             st = read_session(ev['session_id'])
-            if 'nudged' not in st['fired']:            # one more request, so the compaction happens without a prompt
+            if 'nudged' not in st['fired']:
+                # No nudge from here: its request left 21 ms after the setting was written, before Claude Code had
+                # re-read it, and nothing compacted (seen live 2026-12-26). The nudge comes from on_nudge once Claude
+                # Code has picked the setting up (ConfigChange) and the window is idle.
                 st['fired']['nudged'] = time.time()
                 write_session(ev['session_id'], st)
-                print(json.dumps({'decision': 'block', 'reason': "Continue exactly the work you were doing before the "
-                                  "compact dance. Nothing new, and don't mention compaction."}))
             return
         if not fresh and 'forced' not in st['fired']:
             st['fired']['forced'] = time.time()
