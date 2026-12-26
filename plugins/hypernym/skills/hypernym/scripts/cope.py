@@ -853,17 +853,57 @@ def on_wake(ev: dict) -> int:
     # Claude Code runs this hook BEFORE the compaction is finished, and a wake that arrives while the window is busy is
     # lost (seen live 2026-12-26). The compaction is finished when Claude Code writes its "Compacted" line after the
     # boundary: watch for exactly that (every 0.1 s), then wake.
-    start = time.time()
+    # Then Claude Code itself says when the window is idle: ~/.claude/sessions/<pid>.json "status" (idle | busy | shell),
+    # which it updates live. Wake the moment it is idle; a wake before that is dropped.
+    start, finished, seen = time.time(), False, []
     while time.time() - start < 60:
         if path.exists():
             if _typed_since_compact(path):
                 return 0
-            if _compact_finished(path):
-                time.sleep(0.3)
-                sys.stderr.write(WAKE_TEXT + '\n')
-                return 2
+            finished = finished or _compact_finished(path)
+        status = window_status(sid)
+        if not seen or seen[-1][1] != status:
+            seen.append((round(time.time() - start, 2), status))
+        if finished and status in ('idle', 'shell'):
+            _wake_log(sid, seen)
+            sys.stderr.write(WAKE_TEXT + '\n')
+            return 2
+        if finished and status is None and time.time() - start > 6:
+            _wake_log(sid, seen + [('no status file', None)])
+            sys.stderr.write(WAKE_TEXT + '\n')     # an older Claude Code without the file: after a safe pause
+            return 2
         time.sleep(0.1)
+    _wake_log(sid, seen + [('gave up', None)])
     return 0
+
+
+CLAUDE_SESSIONS = Path.home() / '.claude' / 'sessions'
+
+
+def window_status(sid: str):
+    """Claude Code's own live state for this window, from ~/.claude/sessions/<pid>.json; None when not found."""
+    d = CLAUDE_SESSIONS
+    try:
+        files = list(d.glob('*.json'))
+    except OSError:
+        return None
+    for f in files:
+        try:
+            j = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(j, dict) and j.get('sessionId') == sid:
+            return j.get('status')
+    return None
+
+
+def _wake_log(sid: str, seen) -> None:
+    try:
+        private_dir(HOME)
+        with open(HOME / 'wake.log', 'a') as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {sid[:8]} {seen}\n")
+    except OSError:
+        pass
 
 
 def _compact_finished(path: Path) -> bool:

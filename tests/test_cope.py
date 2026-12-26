@@ -400,6 +400,9 @@ class Relay(unittest.TestCase):
 
     def test_wakes_the_window_by_itself_after_a_compaction(self):
         ev = self._armed_after_compact()
+        cope.CLAUDE_SESSIONS = self.d / 'claude-sessions'
+        cope.CLAUDE_SESSIONS.mkdir()
+        (cope.CLAUDE_SESSIONS / '123.json').write_text(json.dumps({'sessionId': self.sid, 'status': 'idle'}))
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             t = time.time()
