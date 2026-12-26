@@ -455,6 +455,22 @@ class Relay(unittest.TestCase):
         self.assertEqual(cope.on_nudge(dict(ev, hook_event_name='ConfigChange', file_path=local)), 0,
                          'putting the file back is not a reason to nudge')
 
+    def test_an_automatic_compaction_that_goes_idle_is_woken(self):
+        """Live 2026-12-26: an automatic compaction writes a boundary but no "Compacted" line."""
+        ev = self._armed_after_compact()
+        st = cope.read_session(self.sid); st['armed']['trigger'] = 'auto'; st['armed']['at'] = time.time()
+        cope.write_session(self.sid, st)
+        now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        self.write([user('before'), asst('a', 1000), dict(BOUNDARY, timestamp=now),
+                    dict(user('This session is being continued...'), isCompactSummary=True)])
+        cope.CLAUDE_SESSIONS = self.d / 'claude-sessions'
+        cope.CLAUDE_SESSIONS.mkdir(exist_ok=True)
+        (cope.CLAUDE_SESSIONS / '1.json').write_text(json.dumps({'sessionId': self.sid, 'status': 'idle'}))
+        with contextlib.redirect_stderr(io.StringIO()):
+            t = time.time()
+            self.assertEqual(cope.on_wake(ev), 2)
+            self.assertLess(time.time() - t, 1)
+
     def test_no_wake_when_the_pilot_typed_or_it_already_replied(self):
         for extra in ([user('go.')], [asst('reading', 2000)]):
             ev = self._armed_after_compact(extra)

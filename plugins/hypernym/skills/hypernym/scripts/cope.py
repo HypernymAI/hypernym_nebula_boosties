@@ -861,7 +861,7 @@ def on_wake(ev: dict) -> int:
     start, finished, seen = time.time(), False, []
     while time.time() - start < 60:
         if path.exists() and not finished:
-            finished = _compact_finished(path)
+            finished = _compact_finished(path, st['armed'].get('at', 0) if st['armed'].get('trigger') == 'auto' else 0)
         if finished and _typed_since_compact(path):
             _wake_log(sid, seen + [('typed or replied first: no wake', None)])
             return 0
@@ -964,11 +964,18 @@ def _wake_log(sid: str, seen) -> None:
         pass
 
 
-def _compact_finished(path: Path) -> bool:
+def _compact_finished(path: Path, since: float = 0.0) -> bool:
+    """A typed /compact ends with Claude Code's "Compacted" line; an automatic one writes no such line, only its
+    boundary (seen live 2026-12-26: both wakes waited a minute for a line that never came). Either counts."""
     recs, _ = tail_records(path, 2 * 1024 * 1024)
     for r in reversed(recs):
         if _is_boundary(r):
-            return False
+            ts = r.get('timestamp') if isinstance(r.get('timestamp'), str) else ''
+            try:
+                when = datetime.datetime.fromisoformat(ts.replace('Z', '+00:00')).timestamp() if ts else 0
+            except ValueError:
+                when = 0
+            return bool(since) and when >= since - 2
         c = (r.get('message') or {}).get('content') if r.get('type') == 'user' and isinstance(r.get('message'), dict) else None
         if isinstance(c, str) and '<local-command-stdout>' in c and 'Compacted' in c:
             return True
