@@ -4305,6 +4305,8 @@ def hot_update(managers: bool = True, codex_now: bool = False) -> str:
     newest_v = '.'.join(map(str, cache_version(newest)))
     lines.append(f'newest {newest_v} ({newest}); brought {synced} older cached copies onto it '
                  f'({len(caches)} copies in all; Codex copies are left alone)')
+    if managers and 'DROPSHIP_PLUGIN_CACHES' not in os.environ:
+        lines += follow_nebula_and_bar(newest)
     if running():
         stop_daemon()
     if config()['enabled']:
@@ -4314,6 +4316,65 @@ def hot_update(managers: bool = True, codex_now: bool = False) -> str:
     lines.append('Open windows now use the new scripts from their next prompt / tool call — no restart. Only changes '
                  'to hook lists or MCP server startup (rare) need a fresh window. Continue your task.')
     return 'Hypernym hot update:\n' + '\n'.join('  ' + x for x in lines)
+
+
+def follow_nebula_and_bar(newest: Path) -> list:
+    """`hypernym update` updates what the pilot SEES too (2026-12-26, #chris-biggun kept the old shield words and status
+    line after an update): nebula (the shield) through Claude Code's own plugin manager when it is installed, its
+    one-time environment built (its own SessionStart program, so the shield never asks for a restart), the newest nebula
+    scripts copied into its older copies that open windows run their hooks from, and the shared status line refreshed."""
+    out = []
+    cfg_dir = Path(os.environ['CLAUDE_CONFIG_DIR']) if 'CLAUDE_CONFIG_DIR' in os.environ else Path.home() / '.claude'
+    claude = shutil.which('claude') or str(Path.home() / '.local' / 'bin' / 'claude')
+    reg_file = cfg_dir / 'plugins' / 'installed_plugins.json'
+    reg = load(reg_file, {})
+    has_nebula = isinstance(reg, dict) and 'plugins' in reg and 'nebula@hypernym-nebula' in reg['plugins']
+    if has_nebula and Path(claude).exists():
+        for argv in ([claude, 'plugin', 'marketplace', 'update', 'hypernym-nebula'],
+                     [claude, 'plugin', 'update', 'nebula@hypernym-nebula']):
+            try:
+                r = subprocess.run(argv, capture_output=True, text=True, timeout=180, creationflags=NO_WINDOW,
+                                   stdin=subprocess.DEVNULL)
+                last = (r.stdout + r.stderr).strip().splitlines()
+                out.append(f"{'ok ' if r.returncode == 0 else 'FAILED '}claude {' '.join(argv[1:])}"
+                           + (f' — {last[-1][:140]}' if last else ''))
+            except (OSError, subprocess.SubprocessError) as e:
+                out.append(f'FAILED claude {" ".join(argv[1:])} — {e}')
+        reg = load(reg_file, {})
+        try:
+            root = Path(reg['plugins']['nebula@hypernym-nebula'][0]['installPath'])
+        except (KeyError, IndexError, TypeError):
+            root = None
+        if root is not None and root.is_dir():
+            if not (root / '.venv' / '.nebula_ready').exists():
+                try:
+                    r = subprocess.run([str(root / 'bin' / 'nebula-run'), 'session_start.py'], input='{}', text=True,
+                                       capture_output=True, timeout=600, creationflags=NO_WINDOW)
+                    out.append('ok nebula environment built' if (root / '.venv' / '.nebula_ready').exists() else
+                               f"FAILED nebula environment — {((r.stdout + r.stderr).strip().splitlines() or ['?'])[-1][:140]}")
+                except (OSError, subprocess.SubprocessError) as e:
+                    out.append(f'FAILED nebula environment — {e}')
+            copied = 0
+            for old in root.parent.iterdir():
+                if old == root or not (old / 'shield').is_dir():
+                    continue
+                for src in (root / 'shield').glob('*.py'):
+                    dst = old / 'shield' / src.name
+                    if not dst.exists() or dst.read_bytes() != src.read_bytes():
+                        tmp = dst.with_name(f'{dst.name}.{os.getpid()}.tmp')
+                        shutil.copyfile(src, tmp)
+                        tmp.replace(dst)
+                        copied += 1
+            out.append(f'nebula {root.name}: older copies brought onto it ({copied} files)')
+    bar = newest / 'skills' / 'hypernym' / 'scripts' / 'nebula_statusline.py'
+    if bar.exists():
+        try:
+            subprocess.run([sys.executable, str(bar), 'refresh'], capture_output=True, text=True, timeout=60,
+                           creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
+            out.append('status line refreshed')
+        except (OSError, subprocess.SubprocessError) as e:
+            out.append(f'FAILED status line refresh — {e}')
+    return out
 
 
 def session_for_cwd(cwd: str) -> str:

@@ -7,6 +7,13 @@ description: Update the installed Hypernym plugin when the user says "hypernym u
 
 ## "hypernym update" — update the installed plugin
 
+**Do this, and only this, first:** call `hypernym_hot_update` (no tool: run
+`python3 <this skill>/scripts/dropship.py hot-update`). It runs the plugin managers itself (Claude Code and Codex) AND
+copies the new code into the older cached copies that open windows still run from, so every window gets it without a
+restart. Running only `claude plugin update` is NOT an update: the installed version changes, but open windows keep
+running old code (seen on #chris-biggun, 2026-12-26: 0.7.113 installed, windows still on 0.7.91). Use the steps below
+only if the hot update itself fails, and then run the hot update again afterwards.
+
 Treat this as an instruction to safely update Hypernym in the CURRENT client. Start the update workflow;
 do not ask what "update" means. This is independent of the working project's Git remote. Do not call repo-analysis
 help, sync, load, or analyze as a substitute, and do not add an origin to the user's project.
