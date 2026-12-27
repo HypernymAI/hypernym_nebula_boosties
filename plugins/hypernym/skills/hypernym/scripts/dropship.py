@@ -3498,7 +3498,10 @@ def _cope_wake(ev: dict) -> int:
         if cope.in_codex(ev) or 'cwd' not in ev or 'transcript_path' not in ev:
             return 0
         if stop:                                          # after the dance: the one nudge that lets it compact
-            return 2 if cope.on_nudge(ev, margin=1.5) == 2 else 0
+            # 10 s, not 1.5: cope's ConfigChange hook nudges the moment Claude Code has re-read the setting, and this
+            # fallback must never beat it (2026-12-27: it nudged first in the QA window, before the reload, three
+            # times, and nothing compacted). It only acts in windows opened before that hook existed.
+            return 2 if cope.on_nudge(ev, margin=10.0) == 2 else 0
         return 2 if cope.on_wake(ev) == 2 else 0
     except Exception as e:                                # cope must never stop the mail listener
         log(f'cope wake skipped: {e}')
