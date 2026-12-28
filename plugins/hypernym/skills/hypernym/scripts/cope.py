@@ -480,12 +480,12 @@ ENDING = ", and tell me what we're refining here today"
 
 def onboarding(cfg: dict, context: str) -> str:
     """The pilot's restart string for THIS window: its name after "chill" (hypernym cope name Zophiel → "then chill,
-    Zophiel, and tell me …"), and with autocontinue on it ends "then chill. and then continue the work" (2026-12-27).
-    Default: just chill."""
+    Zophiel, and tell me …"), and with autocontinue on ". and then continue the work" is ADDED after the whole sentence,
+    so "tell me what we're refining here today" always stays (2026-12-27). Default: just chill."""
     name = (', ' + cfg['name']) if cfg['name'] else ''
     text = fill(cfg['initiation_message'], context=context, head=cfg['read_head'], tail=cfg['read_tail'], name=name)
     if cfg['autocontinue']:
-        text = (text[:-len(ENDING)] if text.endswith(ENDING) else text.rstrip('. ')) + ". and then continue the work"
+        text = text.rstrip('. ') + ". and then continue the work"          # the refining sentence stays (pilot)
     return text
 
 

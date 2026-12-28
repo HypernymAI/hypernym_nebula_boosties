@@ -560,7 +560,8 @@ class Relay(unittest.TestCase):
         say('hypernym cope name Zophiel')
         self.assertIn('autocontinue on', say('hypernym cope autocontinue on'))
         txt = cope.initiation_text(self.proj, 'w-ac', cope.load('w-ac'), armed, True)
-        self.assertIn("lines nonoptional, then chill, Zophiel. and then continue the work", txt)
+        self.assertIn("lines nonoptional, then chill, Zophiel, and tell me what we're refining here today. and then "
+                      "continue the work", txt, 'the refining sentence stays')
         self.assertIn('carry straight on', txt)
         self.assertFalse(cope.load('w-other')['autocontinue'], 'only this window')
         say('hypernym cope autocontinue off')
