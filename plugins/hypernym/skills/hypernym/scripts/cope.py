@@ -471,8 +471,8 @@ def threshold_text(root: Path, sid: str, cfg: dict, tokens: int) -> str:
             "## MUST READ\n<one absolute path per line: every document and production-steps log a successor must read "
             "to finish this work>\n## LOG\n<the absolute path of the log that already exists for this work"
             + (f" — likely {log}" if log is not None else "") + ">\n"
-            "Then go back to exactly the work you were doing before this message: nothing new. Never mention, ask for "
-            "or wait for compaction.")
+            "Then END YOUR TURN: no more work and no other tool calls after the dance. This window compacts next, and "
+            "its restart picks the work back up. (Working on past the limit runs the context out: 'Prompt is too long'.)")
 
 
 ENDING = ", and tell me what we're refining here today"
@@ -813,16 +813,8 @@ def watch(ev: dict, event_name: str) -> None:
     tokens = context_tokens(Path(ev['transcript_path']))
     if tokens is None:
         return
-    st0 = read_session(ev['session_id'])
-    if 'limit' in st0['fired'] and not st0.get('compact_armed'):
-        root0 = project_root(ev['cwd'])
-        h = cope_dir(root0, ev['session_id']) / HANDOFF
-        fresh = h.exists() and h.stat().st_mtime >= st0['fired']['limit']
-        if not fresh:
-            fresh = handoff_from_reply(Path(ev['transcript_path']), st0['fired']['limit'], root0, ev['session_id'])
-        if fresh:
-            arm_compaction(root0, ev['session_id'], tokens)    # dance + handoff done: the window compacts by itself
-            return
+    # No arming mid-turn (2026-12-28: armed mid-turn in a long-open window, it never compacted and worked on to
+    # 'Prompt is too long'). Arming happens at the turn's end (on_stop), and the nudge then makes it compact.
     if tokens < cfg['limit']:
         return                                           # the limit is the ONE point: nothing is said before it
     band = 'limit'
@@ -983,8 +975,8 @@ def on_wake(ev: dict) -> int:
 CLAUDE_SESSIONS = Path.home() / '.claude' / 'sessions'
 
 
-NUDGE_TEXT = ("Continue exactly the work you were doing before the compact dance. Nothing new, and don't mention "
-              "compaction.")
+NUDGE_TEXT = ("COPE — compaction step. If this session was just compacted, do the COPE restart exactly as its initiation "
+              "message says. Otherwise reply only: waiting for the compaction.")
 
 
 def on_nudge(ev: dict, margin: float = 0.0) -> int:
@@ -1005,15 +997,17 @@ def on_nudge(ev: dict, margin: float = 0.0) -> int:
     if ev.get('hook_event_name') == 'Stop' and time.time() - armed['at'] > 30:
         return 0                                              # an old arm: the stale check undoes it
     start, idle_at = time.time(), None
-    while time.time() - start < 60:
+    while time.time() - start < 300:
         st = read_session(sid)
         if st.get('compact_armed') != armed:
+            _wake_log(sid, [('nudge not needed', ev.get('hook_event_name')), ('compacted or put back', None)])
             return 0                                          # compacted (or put back) already
         status = window_status(sid)
         if status in ('idle', 'shell') or status is None:
             idle_at = idle_at or time.time()
             if time.time() - idle_at >= (margin if status else max(margin, 2.0)):
                 if not _claim_wake(sid, armed['at'], 'nudge'):
+                    _wake_log(sid, [('nudge already sent by the other hook', ev.get('hook_event_name'))])
                     return 0
                 _wake_log(sid, [('nudge', ev.get('hook_event_name')), ('status', status)])
                 sys.stderr.write(NUDGE_TEXT + '\n')
@@ -1021,6 +1015,7 @@ def on_nudge(ev: dict, margin: float = 0.0) -> int:
         else:
             idle_at = None
         time.sleep(0.1)
+    _wake_log(sid, [('nudge gave up: never idle in 300 s', ev.get('hook_event_name'))])
     return 0
 
 
@@ -1083,6 +1078,24 @@ def _compact_finished(path: Path, since: float = 0.0) -> bool:
     return False
 
 
+def compacted_since_limit(st: dict) -> bool:
+    """Has this window compacted since its limit fired? (Was `st['armed'] is None`, which stays false after a window's
+    first restart, so from the second cycle on nothing armed at the turn's end: "worked once, then not", 2026-12-28.)"""
+    a = st['armed'] if 'armed' in st else None
+    return bool(a) and 'limit' in st['fired'] and 'at' in a and a['at'] >= st['fired']['limit']
+
+
+def out_of_room(path: Path) -> bool:
+    """Did the last turn end on Claude Code's 'Prompt is too long' (the context ran out)?"""
+    recs, _ = tail_records(path, 512 * 1024)
+    for r in reversed(recs):
+        if _main_assistant(r):
+            m = r.get('message') if isinstance(r.get('message'), dict) else {}
+            text = ''.join(b.get('text', '') for b in m.get('content') or [] if isinstance(b, dict))
+            return text.strip().startswith('Prompt is too long')
+    return False
+
+
 def on_stop(ev: dict) -> None:
     """End of turn. (1) The limit was hit and the dance + handoff did not happen: send Claude back to do it (once).
     (2) After a compaction, the first finished reply marks the relay consumed."""
@@ -1090,13 +1103,27 @@ def on_stop(ev: dict) -> None:
         return
     _stale_arm(ev['session_id'])
     st = read_session(ev['session_id'])
+    if window_on(ev['session_id']) and not st.get('compact_armed') and out_of_room(Path(ev['transcript_path'])) \
+            and 'stuck' not in st['fired']:
+        # The context ran out ('Prompt is too long'): nothing more can be said in this window, so no dance; arm now
+        # and the nudge's request compacts it (a request started by cope's wake compacts: tested 2026-12-27).
+        st['fired'].setdefault('limit', time.time())
+        st['fired']['stuck'] = st['fired']['nudged'] = time.time()
+        write_session(ev['session_id'], st)
+        root = project_root(ev['cwd'])
+        if not arm_compaction(root, ev['session_id'], max(100000, load(ev['session_id'])['limit'] - 200000)):
+            st = read_session(ev['session_id'])
+            others = ', '.join(st['compact_blocked']['others']) if st.get('compact_blocked') else 'another window'
+            print(json.dumps({'systemMessage': f"Cope: this window ran out of context. Other windows are open in this "
+                              f"project ({others}), so type /compact here; the restart happens by itself."}))
+        return
     if 'limit' in st['fired'] and not st.get('compact_armed') and 'nudged' not in st['fired'] \
             and window_on(ev['session_id']):
         root = project_root(ev['cwd'])
         handoff = cope_dir(root, ev['session_id']) / HANDOFF
         fresh = (handoff.exists() and handoff.stat().st_mtime >= st['fired']['limit']) or \
             handoff_from_reply(Path(ev['transcript_path']), st['fired']['limit'], root, ev['session_id'])
-        if fresh and st['armed'] is None:
+        if fresh and not compacted_since_limit(st):
             tokens = context_tokens(Path(ev['transcript_path'])) or load(ev['session_id'])['limit']
             if not arm_compaction(root, ev['session_id'], tokens):
                 st = read_session(ev['session_id'])
@@ -1185,6 +1212,21 @@ def sun_slot(st: dict, tokens, limit: int, now: float) -> str:
     return _paint(grid, brand._blend((80, 68, 30), (255, 236, 150), f ** 1.5))
 
 
+BANG = '⡃'                                                      # a braille "!": two dots, a gap, a dot
+
+
+def bang(st: dict, event: dict, now: float) -> str:
+    """A white braille ! that pulses once the compact dance is done (or the context ran out) and until the compaction
+    starts (pilot, 2026-12-28: "I cannot tell whether it triggered the compact dance"). Always one character, blank
+    otherwise, so nothing on the line shifts."""
+    f = st['fired']
+    waiting = 'limit' in f and not compacted_since_limit(st) and ('nudged' in f or 'stuck' in f or 'told' in f)
+    if not waiting:
+        return '⠀'
+    c = (255, 255, 255) if int(now * 2) % 2 == 0 else (120, 120, 130)
+    return f"\x1b[1;38;2;{c[0]};{c[1]};{c[2]}m{BANG}\x1b[0m"
+
+
 def zone(event: dict, now: float = None) -> str:
     """Cope's spot on the status line, for THIS window ('' when cope is off here). A new session first shows the tokens
     used and the limit either side of the recycle icon; they fold away (brand.intro_progress / morph) to the icon and a
@@ -1199,7 +1241,7 @@ def zone(event: dict, now: float = None) -> str:
     tp = event['transcript_path'] if 'transcript_path' in event and isinstance(event['transcript_path'], str) else ''
     tokens = context_tokens(Path(tp)) if tp else None
     mark = brand.icon(brand.COPE_ICON)
-    light = sun_slot(st, tokens, cfg['limit'], now)
+    light = sun_slot(st, tokens, cfg['limit'], now) + bang(st, event, now)
     intro = brand.intro_progress(f"intro:{sid}", now)
     if intro is not None and intro >= 1:
         return mark + light

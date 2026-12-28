@@ -127,7 +127,7 @@ class Relay(unittest.TestCase):
         self.assertIn('## MUST READ', ctx)
         self.assertIn('2026_12_24_relay.md', ctx)
         self.assertNotIn('decision', out)
-        self.assertIn('go back to exactly the work you were doing', ctx)
+        self.assertIn('END YOUR TURN', ctx, 'after the dance the turn ends; no working on past the limit')
         self.assertNotIn('/compact', ctx)
         self.assertNotIn('/compact', out['systemMessage'])
         self.assertEqual(self.hook('prompt', prompt='x', hook_event_name='UserPromptSubmit'), '')
@@ -297,7 +297,10 @@ class Relay(unittest.TestCase):
         h = cope.cope_dir(root, sid) / cope.HANDOFF
         h.parent.mkdir(parents=True, exist_ok=True)
         h.write_text('## MUST READ\n## LOG\n')
-        cope.watch(ev, 'PostToolUse')                                   # handoff written: armed
+        cope.watch(ev, 'PostToolUse')
+        self.assertIsNone(cope.read_session(sid).get('compact_armed'), 'never armed mid-turn')
+        with contextlib.redirect_stdout(io.StringIO()):
+            cope.on_stop(dict(ev, hook_event_name='Stop'))               # the turn ends after the dance: armed
         cur = json.loads(local.read_text())
         self.assertEqual(cur['env']['CLAUDE_CODE_AUTO_COMPACT_WINDOW'], '120000')
         self.assertEqual((cur['env']['KEEP'], cur['permissions']), ('1', {'allow': ['Bash(ls:*)']}))
@@ -450,7 +453,7 @@ class Relay(unittest.TestCase):
             self.assertEqual(cope.on_nudge(dict(ev, hook_event_name='ConfigChange', file_path=local)), 2)
             self.assertLess(time.time() - t, 0.5, 'at once when the window is idle')
             self.assertEqual(cope.on_nudge(dict(ev, hook_event_name='Stop'), margin=1.5), 0, 'the listener stands down')
-        self.assertIn('Continue exactly the work', err.getvalue())
+        self.assertIn('COPE — compaction step', err.getvalue())
         cope.disarm_compaction(sid)
         self.assertEqual(cope.on_nudge(dict(ev, hook_event_name='ConfigChange', file_path=local)), 0,
                          'putting the file back is not a reason to nudge')
@@ -493,15 +496,15 @@ class Relay(unittest.TestCase):
         cope.command({'prompt': 'hypernym cope on 920k 4k', 'session_id': 'w-zone', 'cwd': str(self.proj), 'transcript_path': ''})
         self.write([user('hi'), asst('a', 460000)])
         t = time.time()
-        self.assertEqual(plain(cope.zone(ev, t)), '460k ⡮⣉⡺ 920k⠀⢾⡷⠀', 'a new session: tokens either side, then the sun')
-        self.assertEqual(plain(cope.zone(ev, t + 40)), '⡮⣉⡺⠀⢾⡷⠀', 'after the intro: icon, one space, a round sun')
+        self.assertEqual(plain(cope.zone(ev, t)), '460k ⡮⣉⡺ 920k⠀⢾⡷⠀⠀', 'a new session: tokens either side, then the sun')
+        self.assertEqual(plain(cope.zone(ev, t + 40)), '⡮⣉⡺⠀⢾⡷⠀⠀', 'after the intro: icon, one space, a round sun')
         st = cope.read_session('w-zone'); st['fired']['limit'] = t + 40; cope.write_session('w-zone', st)
-        self.assertEqual(plain(cope.zone(ev, t + 41)), '⡮⣉⡺⠀⢾⡷⠀', 'the limit alone sets nothing off')
+        self.assertEqual(plain(cope.zone(ev, t + 41)), '⡮⣉⡺⠀⢾⡷⠀⠀', 'the limit alone sets nothing off')
         st = cope.read_session('w-zone'); st['armed'] = {'at': t + 50}; st['consumed'] = False; cope.write_session('w-zone', st)
         frames = [plain(cope.zone(ev, t + 50 + k * cope.BOOM_S + 0.1)) for k in range(6)]
-        self.assertEqual(frames[:5], ['⡮⣉⡺' + cope._braille(g) for g, _c in cope.BOOM_GRIDS], 'it explodes at /compact')
-        self.assertEqual(frames[5], '⡮⣉⡺⠀⠰⠆⠀', 'then a faint speck until the restart')
-        self.assertEqual({len(f) for f in frames}, {7}, 'a fixed slot: nothing on the line shifts')
+        self.assertEqual(frames[:5], ['⡮⣉⡺' + cope._braille(g) + '⠀' for g, _c in cope.BOOM_GRIDS], 'it explodes at /compact')
+        self.assertEqual(frames[5], '⡮⣉⡺⠀⠰⠆⠀⠀', 'then a faint speck until the restart')
+        self.assertEqual({len(f) for f in frames}, {8}, 'a fixed slot: nothing on the line shifts')
 
     def test_never_armed_while_another_window_is_open_in_the_project(self):
         """Live 2026-12-26: a leftover arm showed 'Context low (0% remaining)' in every FN7 window."""
@@ -570,6 +573,51 @@ class Relay(unittest.TestCase):
         self.assertFalse(cope.load('w-other')['autocontinue'], 'only this window')
         say('hypernym cope autocontinue off')
         self.assertIn('stop there', cope.initiation_text(self.proj, 'w-ac', cope.load('w-ac'), armed, True))
+
+    def test_the_bang_pulses_between_the_dance_and_the_compaction(self):
+        plain = lambda z: re.sub(r'\x1b\[[0-9;]*m', '', z)
+        t = time.time()
+        st = {'fired': {}, 'armed': None, 'consumed': False}
+        self.assertEqual(cope.bang(st, {}, t), '⠀', 'nothing before the limit')
+        st['fired'] = {'limit': t}
+        self.assertEqual(cope.bang(st, {}, t), '⠀', 'not yet: the dance is not done')
+        st['fired']['nudged'] = t + 5
+        self.assertEqual(plain(cope.bang(st, {}, t + 6)), '⡃', 'danced, waiting for the compaction: !')
+        self.assertNotEqual(cope.bang(st, {}, t + 6.0), cope.bang(st, {}, t + 6.5), 'it pulses')
+        st['armed'] = {'at': t + 20}
+        self.assertEqual(cope.bang(st, {}, t + 21), '⠀', 'the compaction started: gone')
+
+    def test_out_of_context_is_armed_and_never_just_sits_there(self):
+        """Live 2026-12-28: the QA window worked on past its limit to 'Prompt is too long' and sat there."""
+        root, sid = self.proj, self.sid
+        cope.CLAUDE_SESSIONS = self.d / 'no-sessions'
+        cope.command({'prompt': 'hypernym cope on 920k 4k', 'session_id': sid, 'cwd': str(root), 'transcript_path': ''})
+        self.write([user('hi'), asst('a', 973000), asst('Prompt is too long', 0)])
+        ev = {'session_id': sid, 'cwd': str(root), 'transcript_path': str(self.tp), 'hook_event_name': 'Stop'}
+        with contextlib.redirect_stdout(io.StringIO()):
+            cope.on_stop(ev)
+        st = cope.read_session(sid)
+        self.assertTrue(st['compact_armed'], 'armed at once: the nudge compacts it')
+        self.assertIn('stuck', st['fired'])
+        cope.disarm_compaction(sid)
+
+    def test_a_second_cycle_arms_too(self):
+        """Live 2026-12-28: 'worked once, then not' — the arm check looked for no restart EVER."""
+        root, sid = self.proj, self.sid
+        cope.CLAUDE_SESSIONS = self.d / 'no-sessions'
+        cope.command({'prompt': 'hypernym cope on 100k 4k', 'session_id': sid, 'cwd': str(root), 'transcript_path': ''})
+        st = cope.read_session(sid); st['armed'] = {'at': time.time() - 86400, 'root': str(root)}; st['consumed'] = True
+        cope.write_session(sid, st)                                      # yesterday's restart
+        self.write([user('hi'), asst('a', 120000)])
+        ev = {'session_id': sid, 'cwd': str(root), 'transcript_path': str(self.tp), 'hook_event_name': 'Stop'}
+        cope.watch(ev, 'PostToolUse')
+        dance = dict(asst('the dance\n## MUST READ\n/abs/a.md\n## LOG\n/abs/l.md', 122000),
+                     timestamp=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+        self.write([user('hi'), asst('a', 120000), dance])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cope.on_stop(ev)
+        self.assertTrue(cope.read_session(sid)['compact_armed'], 'the second cycle arms as the first did')
+        cope.disarm_compaction(sid)
 
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))
