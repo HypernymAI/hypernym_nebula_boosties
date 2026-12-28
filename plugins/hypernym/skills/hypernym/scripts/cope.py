@@ -1137,6 +1137,54 @@ def _short(n: int) -> str:
     return f"{n / 1_000_000:.2f}M".replace('.00M', 'M') if n >= 1_000_000 else f"{round(n / 1000)}k"
 
 
+# The sun's slot (pilot, 2026-12-28): ONE space from the icon, a fixed 4-character slot so nothing on the line shifts,
+# a round sun (not a filling column), and the explosion when the compaction starts (/compact typed, or automatic).
+# Grids are 8 x 4 braille dots; the sun sits in the middle two characters, the slot's first one is the space.
+SUN_GRIDS = (("........", "...##...", "...##...", "........"),           # a speck
+             ("...##...", "..####..", "..####..", "...##..."),           # a disc
+             ("...##...", ".######.", ".######.", "...##..."))           # a glowing disc, near the limit
+BOOM_GRIDS = ((("..####..", ".######.", ".######.", "..####.."), (255, 255, 235)),     # it swells
+              (("..####..", ".#....#.", ".#....#.", "..####.."), (255, 228, 120)),     # a ring
+              ((".#.##.#.", "#......#", "#......#", ".#.##.#."), (255, 170, 60)),      # it bursts
+              (("#.#..#.#", "........", "........", "#.#..#.#"), (230, 90, 40)),       # sparks
+              (("#......#", "........", "........", "...#...."), (120, 60, 40)))       # embers
+BOOM_S = 0.9                                                    # per frame: about 4.5 s
+_DOTS = {(0, 0): 0x01, (0, 1): 0x02, (0, 2): 0x04, (0, 3): 0x40, (1, 0): 0x08, (1, 1): 0x10, (1, 2): 0x20, (1, 3): 0x80}
+
+
+def _braille(grid) -> str:
+    out = ''
+    for c in range(0, len(grid[0]), 2):
+        v = 0
+        for y in range(4):
+            for dx in range(2):
+                if grid[y][c + dx] == '#':
+                    v |= _DOTS[(dx, y)]
+        out += chr(0x2800 + v)
+    return out
+
+
+def _paint(grid, rgb) -> str:
+    return f"\x1b[38;2;{rgb[0]};{rgb[1]};{rgb[2]}m{_braille(grid)}\x1b[0m"
+
+
+def sun_slot(st: dict, tokens, limit: int, now: float) -> str:
+    """The 4-character slot after the icon: the explosion for BOOM_S x 5 after the compaction starts (cope's PreCompact
+    records the moment), then a faint speck until the window has restarted, else the sun: a speck, a disc, then a
+    glowing disc, brightening as the window nears its limit."""
+    import brand
+    armed = st['armed'] if 'armed' in st else None
+    if armed and 'at' in armed:
+        i = int((now - armed['at']) / BOOM_S)
+        if 0 <= i < len(BOOM_GRIDS):
+            return _paint(*BOOM_GRIDS[i])
+        if not st['consumed'] and now - armed['at'] < 900:
+            return _paint(SUN_GRIDS[0], (90, 80, 50))             # resting while the restart happens
+    f = max(0.0, min(1.0, (tokens or 0) / limit))
+    grid = SUN_GRIDS[0] if f < 0.4 else SUN_GRIDS[1] if f < 0.85 else SUN_GRIDS[2]
+    return _paint(grid, brand._blend((80, 68, 30), (255, 236, 150), f ** 1.5))
+
+
 def zone(event: dict, now: float = None) -> str:
     """Cope's spot on the status line, for THIS window ('' when cope is off here). A new session first shows the tokens
     used and the limit either side of the recycle icon; they fold away (brand.intro_progress / morph) to the icon and a
@@ -1151,9 +1199,7 @@ def zone(event: dict, now: float = None) -> str:
     tp = event['transcript_path'] if 'transcript_path' in event and isinstance(event['transcript_path'], str) else ''
     tokens = context_tokens(Path(tp)) if tp else None
     mark = brand.icon(brand.COPE_ICON)
-    hit = st['fired']['limit'] if 'limit' in st['fired'] else None
-    spark = brand.burst(now - hit) if hit else None
-    light = spark if spark is not None else brand.sun((tokens or 0) / cfg['limit'])
+    light = sun_slot(st, tokens, cfg['limit'], now)
     intro = brand.intro_progress(f"intro:{sid}", now)
     if intro is not None and intro >= 1:
         return mark + light
@@ -1163,7 +1209,7 @@ def zone(event: dict, now: float = None) -> str:
     green = brand._blend(brand.COPE_ICON[0][2][1], (40, 40, 44), fade)
     left = f"\x1b[38;2;{blue[0]};{blue[1]};{blue[2]}m{used}{brand.RESET} "
     right = f" \x1b[38;2;{green[0]};{green[1]};{green[2]}m{cap}{brand.RESET}"
-    return left + mark + right + ' ' + light
+    return left + mark + right + light
 
 
 if __name__ == '__main__' and sys.argv[1:] == ['zone']:

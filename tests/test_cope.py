@@ -493,11 +493,15 @@ class Relay(unittest.TestCase):
         cope.command({'prompt': 'hypernym cope on 920k 4k', 'session_id': 'w-zone', 'cwd': str(self.proj), 'transcript_path': ''})
         self.write([user('hi'), asst('a', 460000)])
         t = time.time()
-        self.assertEqual(plain(cope.zone(ev, t)), '460k ⡮⣉⡺ 920k ⡶', 'a new session: tokens either side, then the sun')
-        self.assertEqual(plain(cope.zone(ev, t + 40)), '⡮⣉⡺⡶', 'after the intro: the icon and the sun')
+        self.assertEqual(plain(cope.zone(ev, t)), '460k ⡮⣉⡺ 920k⠀⢾⡷⠀', 'a new session: tokens either side, then the sun')
+        self.assertEqual(plain(cope.zone(ev, t + 40)), '⡮⣉⡺⠀⢾⡷⠀', 'after the intro: icon, one space, a round sun')
         st = cope.read_session('w-zone'); st['fired']['limit'] = t + 40; cope.write_session('w-zone', st)
-        self.assertEqual(plain(cope.zone(ev, t + 41)), '⡮⣉⡺⢴⣿⡦', 'caught: the sun bursts')
-        self.assertEqual(plain(cope.zone(ev, t + 50)), '⡮⣉⡺⡶', 'and settles back')
+        self.assertEqual(plain(cope.zone(ev, t + 41)), '⡮⣉⡺⠀⢾⡷⠀', 'the limit alone sets nothing off')
+        st = cope.read_session('w-zone'); st['armed'] = {'at': t + 50}; st['consumed'] = False; cope.write_session('w-zone', st)
+        frames = [plain(cope.zone(ev, t + 50 + k * cope.BOOM_S + 0.1)) for k in range(6)]
+        self.assertEqual(frames[:5], ['⡮⣉⡺' + cope._braille(g) for g, _c in cope.BOOM_GRIDS], 'it explodes at /compact')
+        self.assertEqual(frames[5], '⡮⣉⡺⠀⠰⠆⠀', 'then a faint speck until the restart')
+        self.assertEqual({len(f) for f in frames}, {7}, 'a fixed slot: nothing on the line shifts')
 
     def test_never_armed_while_another_window_is_open_in_the_project(self):
         """Live 2026-12-26: a leftover arm showed 'Context low (0% remaining)' in every FN7 window."""
