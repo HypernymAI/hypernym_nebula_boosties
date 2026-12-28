@@ -169,8 +169,7 @@ class Relay(unittest.TestCase):
         self.assertIn("the documentation's first 400 and last 400 lines nonoptional", ctx)
         self.assertIn('(1000 lines): lines 1–400 (offset 1, limit 400) AND lines 601–1000 (offset 601, limit 400)', ctx)
         self.assertNotIn('did not happen', ctx)                                          # danced before compacting
-        self.assertIn("carry straight on with the next step", ctx, 'after the reads the work continues')
-        self.assertNotIn("Then stop", ctx)
+        self.assertIn("stop there", ctx, 'default: just chill after the reads')
         self.assertNotIn('plus anything else', ctx)
         self.assertNotIn('/compact', ctx)
         self.assertIn('of 4k tokens', out['systemMessage'])
@@ -535,6 +534,37 @@ class Relay(unittest.TestCase):
         cope.SWEEP_MARK.unlink(missing_ok=True)
         cope.sweep_stale_arms()
         self.assertFalse((root / '.claude' / 'settings.local.json').exists(), 'put back by a sweep, from any window')
+
+    def test_a_window_name_goes_into_its_restart(self):
+        say = lambda t, sid='w-name': cope.command({'prompt': t, 'session_id': sid, 'cwd': str(self.proj), 'transcript_path': ''})
+        out = say('hypernym cope name Zophiel')
+        self.assertIn('Zophiel', out)
+        cfg = cope.load('w-name')
+        armed = {'snapshot': '/s.md', 'lines': 1, 'tokens_carried': 1, 'root': str(self.proj)}
+        txt = cope.initiation_text(self.proj, 'w-name', cfg, armed, True)
+        self.assertIn("lines nonoptional, then chill, Zophiel, and tell me what we're refining here today", txt)
+        self.assertIsNone(cope.load('w-other')['name'], 'another window keeps no name')
+        plain = cope.initiation_text(self.proj, 'w-other', cope.load('w-other'), armed, True)
+        self.assertIn("then chill, and tell me what we're refining", plain)
+        self.assertIn('name needs one', say('hypernym cope name'))
+        self.assertIn('Cope:', say('hypernym cope name `rm -rf`'))
+        say('hypernym cope name off')
+        self.assertIsNone(cope.load('w-name')['name'])
+
+    def test_autocontinue_per_window_default_just_chill(self):
+        say = lambda t, sid='w-ac': cope.command({'prompt': t, 'session_id': sid, 'cwd': str(self.proj), 'transcript_path': ''})
+        armed = {'snapshot': '/s.md', 'lines': 1, 'tokens_carried': 1, 'root': str(self.proj)}
+        txt = cope.initiation_text(self.proj, 'w-ac', cope.load('w-ac'), armed, True)
+        self.assertIn("then chill, and tell me what we're refining here today", txt)
+        self.assertIn('stop there', txt, 'default: just chill')
+        say('hypernym cope name Zophiel')
+        self.assertIn('autocontinue on', say('hypernym cope autocontinue on'))
+        txt = cope.initiation_text(self.proj, 'w-ac', cope.load('w-ac'), armed, True)
+        self.assertIn("lines nonoptional, then chill, Zophiel. and then continue the work", txt)
+        self.assertIn('carry straight on', txt)
+        self.assertFalse(cope.load('w-other')['autocontinue'], 'only this window')
+        say('hypernym cope autocontinue off')
+        self.assertIn('stop there', cope.initiation_text(self.proj, 'w-ac', cope.load('w-ac'), armed, True))
 
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))

@@ -66,13 +66,14 @@ COMPACT_MESSAGE = (
     "steps are, and what the additional Approaches are.")
 INITIATION_MESSAGE = (
     "read ```{context}``` and then read the documentation's first {head} and last {tail} lines nonoptional, then "
-    "chill, and tell me what we're refining here today")
+    "chill{name}, and tell me what we're refining here today")
 EXHAUSTION_STATEMENT = (
     "Context is at {tokens} tokens; the compact dance comes at {limit}. Start no new task and make no large reads.")
 
 DEFAULTS = {'limit': 900000, 'warn': None, 'carry': 4000, 'read_head': 400, 'read_tail': 400,
             'compact_message': COMPACT_MESSAGE, 'initiation_message': INITIATION_MESSAGE,
-            'exhaustion_statement': EXHAUSTION_STATEMENT, 'docs': ['CLAUDE.md']}
+            'exhaustion_statement': EXHAUSTION_STATEMENT, 'docs': ['CLAUDE.md'], 'name': None,
+            'autocontinue': False}
 INT_KEYS = ('limit', 'carry', 'read_head', 'read_tail')
 STR_KEYS = ('compact_message', 'initiation_message', 'exhaustion_statement')
 
@@ -108,6 +109,9 @@ def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
 
 
 # ------------------------------------------------------------------------------------------------------- settings
+NAME_OK = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.'-]{0,39}")
+
+
 def validate(u: dict) -> None:
     allowed = set(DEFAULTS)
     unknown = set(u) - allowed
@@ -121,6 +125,10 @@ def validate(u: dict) -> None:
     for k in STR_KEYS:
         if k in u and not isinstance(u[k], str):
             raise ValueError(f"{SETTINGS}: {k} must be text")
+    if 'autocontinue' in u and not isinstance(u['autocontinue'], bool):
+        raise ValueError("autocontinue is on or off")
+    if 'name' in u and u['name'] is not None and not (isinstance(u['name'], str) and NAME_OK.fullmatch(u['name'])):
+        raise ValueError("a cope name is up to 40 letters, digits, spaces, - _ . ' (e.g. hypernym cope name Zophiel)")
     if 'docs' in u and not (isinstance(u['docs'], list) and all(isinstance(x, str) and x for x in u['docs'])):
         raise ValueError(f"{SETTINGS}: docs must be a list of paths")
 
@@ -467,6 +475,20 @@ def threshold_text(root: Path, sid: str, cfg: dict, tokens: int) -> str:
             "or wait for compaction.")
 
 
+ENDING = ", and tell me what we're refining here today"
+
+
+def onboarding(cfg: dict, context: str) -> str:
+    """The pilot's restart string for THIS window: its name after "chill" (hypernym cope name Zophiel → "then chill,
+    Zophiel, and tell me …"), and with autocontinue on it ends "then chill. and then continue the work" (2026-12-27).
+    Default: just chill."""
+    name = (', ' + cfg['name']) if cfg['name'] else ''
+    text = fill(cfg['initiation_message'], context=context, head=cfg['read_head'], tail=cfg['read_tail'], name=name)
+    if cfg['autocontinue']:
+        text = (text[:-len(ENDING)] if text.endswith(ENDING) else text.rstrip('. ')) + ". and then continue the work"
+    return text
+
+
 def initiation_text(root: Path, sid: str, cfg: dict, armed: dict, danced: bool) -> str:
     hs = handoff_sections(root, sid)
     seen, docs = set(), []
@@ -485,7 +507,7 @@ def initiation_text(root: Path, sid: str, cfg: dict, armed: dict, danced: bool) 
                f"~{armed['tokens_carried']:,} tokens, of this window's conversation before the compaction"
                + (f"; then Read {handoff} in full" if handoff.exists() else "") + ")")
     parts = ["COPE — the pilot's initiation message, NON-OPTIONAL, before anything else:", '',
-             fill(cfg['initiation_message'], context=context, head=cfg['read_head'], tail=cfg['read_tail']), '']
+             onboarding(cfg, context), '']
     if orders:
         parts.append("The documentation, read exactly like this:")
         parts += orders
@@ -498,9 +520,13 @@ def initiation_text(root: Path, sid: str, cfg: dict, armed: dict, danced: bool) 
                   "do it now, out loud — the pilot's compact message:", cfg['compact_message']]
         if log is not None:
             parts.append(f"(the log that already exists: {log})")
-    parts += ['', "Then tell the pilot in a few lines what the last round was and what we're refining, and carry straight "
-              "on with the next step of that work (from the handoff, the snapshot and the summary). Don't stop to ask "
-              "whether to start: the pilot expects the work to continue."]
+    if cfg['autocontinue']:
+        parts += ['', "Then tell the pilot in a few lines what the last round was and what we're refining, and carry "
+                  "straight on with the next step of that work (from the handoff, the snapshot and the summary). Don't "
+                  "stop to ask whether to start: autocontinue is on for this window."]
+    else:
+        parts += ['', "Then tell the pilot in a few lines what the last round was and what we're refining, and stop "
+                  "there: start, resume or continue no work and make no other tool calls until the pilot answers."]
     text = '\n'.join(parts)
     return text if len(text) <= MAX_CONTEXT else text[:MAX_CONTEXT - 60] + '\n… (truncated; the snapshot holds the rest)'
 
@@ -528,6 +554,9 @@ def status_text(cfg: dict, event: dict) -> str:
              f"  limit   {kfmt(cfg['limit'])} tokens: the work halts for the compact message",
              f"  carry   {kfmt(cfg['carry'])} tokens of the conversation's end into the restart",
              f"  read    first {cfg['read_head']} and last {cfg['read_tail']} lines of each must-read doc",
+             f"  after   {'continue the work (autocontinue on)' if cfg['autocontinue'] else 'just chill and ask (autocontinue off)'}",
+             f"  name    {cfg['name']}  (the restart says: then chill, {cfg['name']}, and tell me …)" if cfg['name'] else
+             "  name    none  (hypernym cope name Zophiel: the restart then says \"then chill, Zophiel, …\")",
              f"  this window: {('%s tokens' % format(tokens, ',')) if tokens is not None else 'no count yet'}",
              "  at the limit: the work stops, the compact dance is done, then this window compacts by itself",
              "  these settings are for THIS window only; no other window is affected"]
@@ -541,6 +570,8 @@ USAGE = (('on', 'on 920k 4k', 'switch cope on for THIS window (limit, then carry
          ('limit', 'limit 900k', 'where the work stops for the compact dance'),
          ('carry', 'carry 4k', "how much of the conversation's end goes into the restart"),
          ('read', 'read 400/1200', 'first/last lines of each must-read doc'),
+         ('autocontinue', 'autocontinue on', 'after the restart reads, carry on with the work (off: just chill)'),
+         ('name', 'name Zophiel', 'what the restart calls this window ("then chill, Zophiel, …"); name off clears it'),
         )
 
 
@@ -616,6 +647,20 @@ def command(event: dict):
             n = parse_tokens(rest)
             ch = {'limit': n}
             return f"Limit set to {kfmt(n)} tokens.\n" + status_text(save_window(event['session_id'], ch), event)
+        if word == 'autocontinue':
+            v = rest.strip().lower() or 'on'
+            if v not in ('on', 'off', 'yes', 'no', 'true', 'false'):
+                raise ValueError("autocontinue is on or off, e.g. hypernym cope autocontinue on")
+            cfg = save_window(event['session_id'], {'autocontinue': v in ('on', 'yes', 'true')})
+            return (("Autocontinue ON: after its restart this window carries on with the work.\n" if cfg['autocontinue']
+                     else "Autocontinue OFF: after its restart this window just chills and asks.\n") + status_text(cfg, event))
+        if word == 'name':
+            raw = re.split(r'\bname\b', event['prompt'], maxsplit=1, flags=re.IGNORECASE)[1].strip()
+            if not raw:
+                raise ValueError("name needs one, e.g. hypernym cope name Zophiel (or: hypernym cope name off)")
+            new = None if raw.lower() in ('off', 'none', 'clear') else raw
+            cfg = save_window(event['session_id'], {'name': new})
+            return (f"This window is {new} in its restarts.\n" if new else "Name cleared.\n") + status_text(cfg, event)
         if word == 'carry':
             n = parse_tokens(rest)
             return f"Carry set to {kfmt(n)} tokens.\n" + status_text(save_window(event['session_id'], {'carry': n}), event)
@@ -877,8 +922,8 @@ def _stale_arm(sid: str) -> None:
 
 
 WAKE_TEXT = ("COPE — this window was just compacted. Do the restart now, exactly as the COPE initiation message at the "
-             "start of this session says: the reads, then a few lines on the last round and what's next, then carry "
-             "straight on with that work.")
+             "start of this session says: the reads, then a few lines on the last round and what's next, then what it "
+             "says after that (stop and wait, or carry on with the work when autocontinue is on).")
 
 
 def _typed_since_compact(path: Path) -> bool:
