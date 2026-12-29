@@ -3454,9 +3454,12 @@ def listen_note(sid: str, rec: dict) -> str:
 REWAKE_MIN = (2, 1, 334)          # Claude Code that runs asyncRewake hooks in the background (verified live)
 
 
-def claude_rewake_ok() -> bool:
-    """Does this computer's Claude Code run `asyncRewake` hooks in the background? (Older versions would run the
-    listen hook in the foreground and hang the window, so they keep the Bash listener instead.)"""
+def claude_rewake_ok(host: int = 0) -> bool:
+    """Does this window's Claude Code run `asyncRewake` hooks in the background? (Older versions would run the
+    listen hook in the foreground and hang the window, so they keep the Bash listener instead.) The window's own
+    version comes from Claude Code's ~/.claude/sessions/<pid>.json; the `claude` on PATH is only the fallback (on
+    #chris-biggun, 2026-12-29, the PATH lookup found no version, so a 2.1.358 window got told to start a Bash
+    listener: that was its "Stop hook reported a problem")."""
     if 'DROPSHIP_REWAKE' in os.environ:
         return os.environ['DROPSHIP_REWAKE'] == '1'
     try:                                  # this window's own plugin copy must register the hook (a hot-updated older
@@ -3465,6 +3468,15 @@ def claude_rewake_ok() -> bool:
         return False
     if 'listen-hook' not in hooks:
         return False
+    if host:
+        cfg = Path(os.environ['CLAUDE_CONFIG_DIR']) if 'CLAUDE_CONFIG_DIR' in os.environ else Path.home() / '.claude'
+        try:
+            ver = json.loads((cfg / 'sessions' / f'{int(host)}.json').read_text())['version']
+            v = tuple(int(x) for x in re.findall(r'\d+', str(ver))[:3])
+            if len(v) == 3:
+                return v >= REWAKE_MIN
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     exe = shutil.which('claude') or str(Path.home() / '.local' / 'bin' / 'claude')
     try:
         name = Path(exe).resolve().name
@@ -3476,7 +3488,8 @@ def claude_rewake_ok() -> bool:
 
 def hook_listens(rec: dict) -> bool:
     """A Claude Code window whose plugin hooks keep its listener running (startup, resume and every turn end)."""
-    return claude_rewake_ok() and not is_codex(rec) and not ('host_app' in rec and rec['host_app'] in ('codex', 'agy'))
+    host = rec['host'] if 'host' in rec and isinstance(rec['host'], int) else 0
+    return claude_rewake_ok(host) and not is_codex(rec) and not ('host_app' in rec and rec['host_app'] in ('codex', 'agy'))
 
 
 def listen_hook(raw: str) -> int:
