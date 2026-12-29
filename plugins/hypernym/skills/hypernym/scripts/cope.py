@@ -563,7 +563,8 @@ def status_text(cfg: dict, event: dict) -> str:
     return '\n'.join(lines)
 
 
-ALIASES = {'add': 'on', 'set': 'on', 'start': 'on', 'enable': 'on', 'remove': 'off', 'stop': 'off', 'disable': 'off'}
+ALIASES = {'add': 'on', 'set': 'on', 'start': 'on', 'enable': 'on', 'remove': 'off', 'stop': 'off', 'disable': 'off',
+           'continue': 'autocontinue', 'auto-continue': 'autocontinue', 'autocont': 'autocontinue'}
 USAGE = (('on', 'on 920k 4k', 'switch cope on for THIS window (limit, then carry; both optional)'),
          ('off', 'off', 'switch cope off for this window'),
          ('status', 'status', "show this window's settings and token count"),

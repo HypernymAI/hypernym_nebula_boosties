@@ -572,6 +572,8 @@ class Relay(unittest.TestCase):
         self.assertIn('carry straight on', txt)
         self.assertFalse(cope.load('w-other')['autocontinue'], 'only this window')
         say('hypernym cope autocontinue off')
+        self.assertIn('Autocontinue ON', say('hypernym cope continue on'), '"continue" means autocontinue')
+        self.assertIn('Autocontinue OFF', say('hypernym cope continue off'))
         self.assertIn('stop there', cope.initiation_text(self.proj, 'w-ac', cope.load('w-ac'), armed, True))
 
     def test_the_bang_pulses_between_the_dance_and_the_compaction(self):
