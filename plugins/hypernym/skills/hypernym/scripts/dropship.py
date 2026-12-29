@@ -3563,15 +3563,29 @@ def agy_ancestor(pid: int) -> int:
     return 0
 
 
+def agy_conversation(pid: int) -> str:
+    """The conversation an agy process runs (its `--conversation=<id>` argument, as `ps` shows it), or ''."""
+    try:
+        args = subprocess.run(['ps', '-o', 'args=', '-p', str(pid)], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    m = re.search(r'--conversation[= ]([0-9A-Za-z-]+)', args)
+    return m.group(1) if m else ''
+
+
 def agy_register(sid: str = '') -> bool:
     """Record this Antigravity conversation's own agy process (its local server: address + token from the environment
     agy gives its children) so the courier can wake it. Called by `listen`, and by Hypernym's MCP server the moment agy
     starts it, so a restarted agy (a new process, a new port and token; #chris-biggun 2026-12-28: 15 messages waited a
     day) is woken again with nothing typed. Always the CURRENT process: a restart's old, dead one is never kept."""
     env = os.environ
-    if not (env.get('ANTIGRAVITY_LS_ADDRESS') and env.get('ANTIGRAVITY_CSRF_TOKEN') and env.get('ANTIGRAVITY_CONVERSATION_ID')):
+    if not (env.get('ANTIGRAVITY_LS_ADDRESS') and env.get('ANTIGRAVITY_CSRF_TOKEN')):
         return False
-    conv = _sid(env['ANTIGRAVITY_CONVERSATION_ID'])
+    agy = agy_ancestor(os.getppid())
+    conv = env.get('ANTIGRAVITY_CONVERSATION_ID') or (agy_conversation(agy) if agy else '')
+    if not conv:
+        return False                                    # an agy with no conversation named yet: nothing to record
+    conv = _sid(conv)
     if sid and _sid(sid) != conv:
         return False
     f = SESSIONS / f'{conv}.json'
@@ -3579,7 +3593,7 @@ def agy_register(sid: str = '') -> bool:
         return False                                    # not on Dropship: the MCP server registers nothing new
     rec = session_record(conv)
     old = rec['host'] if 'host' in rec and isinstance(rec['host'], int) else 0
-    host = old if old and pid_alive(old) else (agy_ancestor(os.getppid()) or host_pid(os.getppid()))
+    host = old if old and pid_alive(old) else (agy or host_pid(os.getppid()))
     if not host:
         return False
     rec['host'], rec['host_app'] = host, 'agy'

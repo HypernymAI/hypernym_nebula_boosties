@@ -110,6 +110,12 @@ class AgyAdapter(unittest.TestCase):
             self.assertTrue(d.listening(CONV), 'the courier can wake it again')
         with patch.dict(os.environ, dict(env, ANTIGRAVITY_CONVERSATION_ID='not-on-dropship')):
             self.assertFalse(d.agy_register(), 'a conversation not on Dropship is never added by the MCP server')
+        no_id = {k: v for k, v in env.items() if k != 'ANTIGRAVITY_CONVERSATION_ID'}
+        with patch.dict(os.environ, no_id), patch.object(d, 'pid_alive', lambda p: p == 6666), \
+                patch.object(d, 'agy_ancestor', lambda p: 6666), patch.object(d, 'agy_conversation', lambda p: CONV):
+            os.environ.pop('ANTIGRAVITY_CONVERSATION_ID', None)
+            self.assertTrue(d.agy_register(), 'no ID in the environment: read from agy --conversation=')
+            self.assertEqual(d.session_record(CONV)['agy_ls']['host'], 6666)
 
     def test_listen_under_antigravity_records_the_server_and_returns_at_once(self):
         agy_hook.handle(payload('PreInvocation', invocationNum=0, lastUserInput='hypernym dropship add agytest'))
