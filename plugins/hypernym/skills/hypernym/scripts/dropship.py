@@ -3541,6 +3541,53 @@ def _listen_hook(raw: str) -> int:
     return 0
 
 
+def agy_ancestor(pid: int) -> int:
+    """The nearest ancestor process (or pid itself) that is agy: the conversation's own process and local server."""
+    for _ in range(12):
+        if pid <= 1:
+            return 0
+        try:
+            out = subprocess.run(['ps', '-o', 'ppid=,comm=', '-p', str(pid)], capture_output=True, text=True,
+                                 timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return 0
+        if not out:
+            return 0
+        ppid, _, comm = out.partition(' ')
+        if Path(comm.strip()).name == 'agy':
+            return pid
+        try:
+            pid = int(ppid)
+        except ValueError:
+            return 0
+    return 0
+
+
+def agy_register(sid: str = '') -> bool:
+    """Record this Antigravity conversation's own agy process (its local server: address + token from the environment
+    agy gives its children) so the courier can wake it. Called by `listen`, and by Hypernym's MCP server the moment agy
+    starts it, so a restarted agy (a new process, a new port and token; #chris-biggun 2026-12-28: 15 messages waited a
+    day) is woken again with nothing typed. Always the CURRENT process: a restart's old, dead one is never kept."""
+    env = os.environ
+    if not (env.get('ANTIGRAVITY_LS_ADDRESS') and env.get('ANTIGRAVITY_CSRF_TOKEN') and env.get('ANTIGRAVITY_CONVERSATION_ID')):
+        return False
+    conv = _sid(env['ANTIGRAVITY_CONVERSATION_ID'])
+    if sid and _sid(sid) != conv:
+        return False
+    f = SESSIONS / f'{conv}.json'
+    if not sid and not f.exists():
+        return False                                    # not on Dropship: the MCP server registers nothing new
+    rec = session_record(conv)
+    old = rec['host'] if 'host' in rec and isinstance(rec['host'], int) else 0
+    host = old if old and pid_alive(old) else (agy_ancestor(os.getppid()) or host_pid(os.getppid()))
+    if not host:
+        return False
+    rec['host'], rec['host_app'] = host, 'agy'
+    rec['agy_ls'] = {'addr': env['ANTIGRAVITY_LS_ADDRESS'], 'token': env['ANTIGRAVITY_CSRF_TOKEN'], 'host': host}
+    save(f, rec)
+    return True
+
+
 def listen(sid: str, hook: bool = False) -> int:
     """Block until a message routed to this session arrives; print it; exit. One listener per session."""
     _private_dir()
@@ -3550,11 +3597,8 @@ def listen(sid: str, hook: bool = False) -> int:
             'ANTIGRAVITY_CONVERSATION_ID' in env and _sid(env['ANTIGRAVITY_CONVERSATION_ID']) == _sid(sid):
         # Antigravity: nothing has to keep running (a running task brings a model turn every 30 minutes). Record this
         # window's own local server; the courier wakes the conversation through it when mail arrives.
+        agy_register(sid)
         rec = session_record(sid)
-        host = rec['host'] if 'host' in rec and rec['host'] else host_pid(os.getppid())
-        rec['host'], rec['host_app'] = host, 'agy'
-        rec['agy_ls'] = {'addr': env['ANTIGRAVITY_LS_ADDRESS'], 'token': env['ANTIGRAVITY_CSRF_TOKEN'], 'host': host}
-        save(SESSIONS / f'{_sid(sid)}.json', rec)
         new = unread_for(sid, HOOK_ROOM)
         if new:
             print(as_context(new, addr(identity()['name'], rec['name']), rec['name']))

@@ -93,6 +93,24 @@ class AgyAdapter(unittest.TestCase):
                       out['injectSteps'][0]['systemMessage']['systemMessage'])
         self.assertEqual(d.session_record(CONV)['name'], 'gemini-finalnight7-prime')
 
+    def test_a_restarted_agy_is_registered_again_with_nothing_typed(self):
+        """Live 2026-12-28 (#chris-biggun/mischief-gemini): agy restarted (new process, port, token); 15 messages waited
+        a day. Hypernym's MCP server, started by the new agy, registers it again at once."""
+        agy_hook.handle(payload('PreInvocation', invocationNum=0, lastUserInput='hypernym dropship add agytest'))
+        r = d.session_record(CONV)
+        r['host'], r['host_app'] = 4242, 'agy'
+        r['agy_ls'] = {'addr': '127.0.0.1:1', 'token': 'old', 'host': 4242}
+        d.save(d.SESSIONS / f'{CONV}.json', r)
+        env = {'ANTIGRAVITY_LS_ADDRESS': '127.0.0.1:63931', 'ANTIGRAVITY_CSRF_TOKEN': 'new',
+               'ANTIGRAVITY_CONVERSATION_ID': CONV}
+        with patch.dict(os.environ, env), patch.object(d, 'pid_alive', lambda p: p == 5555), \
+                patch.object(d, 'agy_ancestor', lambda p: 5555):
+            self.assertTrue(d.agy_register())
+            self.assertEqual(d.session_record(CONV)['agy_ls'], {'addr': '127.0.0.1:63931', 'token': 'new', 'host': 5555})
+            self.assertTrue(d.listening(CONV), 'the courier can wake it again')
+        with patch.dict(os.environ, dict(env, ANTIGRAVITY_CONVERSATION_ID='not-on-dropship')):
+            self.assertFalse(d.agy_register(), 'a conversation not on Dropship is never added by the MCP server')
+
     def test_listen_under_antigravity_records_the_server_and_returns_at_once(self):
         agy_hook.handle(payload('PreInvocation', invocationNum=0, lastUserInput='hypernym dropship add agytest'))
         env = {'ANTIGRAVITY_LS_ADDRESS': '127.0.0.1:1', 'ANTIGRAVITY_CSRF_TOKEN': 'tok',

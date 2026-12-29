@@ -852,6 +852,12 @@ def handle(message: dict) -> None:
 
 
 def main() -> None:
+    if 'ANTIGRAVITY_CONVERSATION_ID' in os.environ:     # agy just started (or restarted): make its wake work again now
+        try:
+            import dropship
+            dropship.agy_register()
+        except Exception:
+            pass                                        # never on stdout: that is the MCP channel
     while True:
         message = next_message()
         if message is None:
