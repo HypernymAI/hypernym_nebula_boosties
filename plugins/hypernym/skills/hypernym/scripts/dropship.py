@@ -3719,9 +3719,28 @@ def listen_how(rec: dict) -> str:
     return 'with the Bash tool and run_in_background: true'
 
 
+def killed_listener(sid: str) -> bool:
+    """A listener that ended cleanly removes its pid file; one still there with its process gone was killed from
+    outside (Claude Code's hook timeout)."""
+    try:
+        pid = int((LISTENERS / f'{_sid(sid)}.pid').read_text())
+    except (OSError, ValueError):
+        return False
+    return not pid_alive(pid)
+
+
 def listener_note(rec: dict, sid: str) -> str:
     """For an ADDED session that is not in borg mode: keep the background listener running so mail and replies wake
     it. '' when nothing is needed (Codex is woken by the courier, a channel window gets pushes, or it's running)."""
+    if rec['exposed'] and hook_listens(rec) and killed_listener(sid) and 'reload_told' not in rec:
+        # Claude Code ends an asyncRewake hook at its timeout (600 s by default, docs); windows opened before the
+        # listener's own 24 h timeout read their hook list once, so one /reload-plugins gives them the new one
+        # (checked live 2026-12-28: a hook added while a window ran took effect after /reload-plugins).
+        rec['reload_told'] = time.time()
+        save(SESSIONS / f'{_sid(sid)}.json', rec)
+        return ('<dropship-listener>\nBefore anything else, tell your user in one line: "Dropship stopped listening in '
+                'this window while it sat idle (Claude Code ends a background hook after 10 minutes). Type '
+                '/reload-plugins once here and it keeps listening from now on." Then carry on.\n</dropship-listener>')
     if not rec['exposed'] or borg_mode(rec) != 'listen' or listening(sid) or hook_listens(rec):
         return ''
     how = listen_how(rec)

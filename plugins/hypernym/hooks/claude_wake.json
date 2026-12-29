@@ -7,7 +7,8 @@
           {
             "type": "command",
             "asyncRewake": true,
-            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/dropship.py\" listen-hook"
+            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/dropship.py\" listen-hook",
+            "timeout": 86400
           }
         ]
       },
@@ -38,7 +39,8 @@
           {
             "type": "command",
             "asyncRewake": true,
-            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/dropship.py\" listen-hook"
+            "command": "py=python3; $py -c 1 2>/dev/null || py=python; $py \"${CLAUDE_PLUGIN_ROOT}/skills/hypernym/scripts/dropship.py\" listen-hook",
+            "timeout": 86400
           }
         ]
       },
