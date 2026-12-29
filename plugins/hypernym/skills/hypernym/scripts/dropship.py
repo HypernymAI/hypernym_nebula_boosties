@@ -3485,6 +3485,21 @@ def listen_hook(raw: str) -> int:
     except OSError as e:                                  # out of file handles, a full disk: quiet, next turn retries
         log(f'listen-hook skipped: {e}')
         return 0
+    except Exception:                                     # never a "Stop hook reported a problem" in the window
+        hook_error('dropship listen-hook')
+        return 0
+
+
+def hook_error(name: str) -> None:
+    """Record an unexpected hook failure (instead of Claude Code's 'Stop hook reported a problem'), to trace it."""
+    import traceback
+    try:
+        f = Path.home() / '.hypernym' / 'hook_errors.log'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, 'a') as h:
+            h.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {name}\n{traceback.format_exc()}")
+    except OSError:
+        pass
 
 
 def _cope_wake(ev: dict) -> int:

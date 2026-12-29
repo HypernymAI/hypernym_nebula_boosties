@@ -20,10 +20,14 @@ import re
 import subprocess
 import sys
 sys.dont_write_bytecode = True      # a cache file written into Codex's plugin copy voids the user's hook approval
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-import dropship
+try:
+    import dropship
+except Exception:                   # e.g. mid-update, a half-new set of files: this turn shows no status, no error
+    dropship = None
 SHOWN = Path.home() / '.hypernym' / 'codex_status'
 ANSI = re.compile(r'\x1b\[[0-9;]*m')
 MOTION = '⠈⠐⠠⢀⡀⠄⠂⠁⟳'                    # statusline's patience clock and its stale mark: motion, not a change
@@ -84,4 +88,16 @@ def main() -> None:
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        if dropship is not None:
+            main()
+    except Exception:                                     # never a "Stop hook reported a problem" in the window
+        import traceback
+        try:
+            f = Path.home() / '.hypernym' / 'hook_errors.log'
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with open(f, 'a') as h:
+                h.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} Zephyr status hook\n{traceback.format_exc()}")
+        except OSError:
+            pass
+    sys.exit(0)
