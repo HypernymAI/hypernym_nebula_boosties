@@ -27,6 +27,7 @@ MENU = """Hypernym
     hypernym dropship add       add this window (after /rename) so others can reach it
     hypernym dropship tracer    an invitation for someone else's agent (up to 7 days)
     hypernym dropship borg      this window answers its mail by itself
+    hypernym dropship scope X W…  let friend X talk with these windows only (name every one)
     hypernym dropship trust X   give a friend full access
     hypernym dropship held      mail that could not be delivered
 

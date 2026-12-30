@@ -2695,6 +2695,18 @@ def long_message_as_file(to: str) -> bool:
     return bool(pid) and 'box' in friends[pid]
 
 
+def linked_names(f: dict) -> str:
+    return ', '.join(f"#{identity()['name']}/{session_record(x)['name']}" for x in f['scope']) or 'no session'
+
+
+def link_hint(friend: str, f: dict, sid: str) -> str:
+    """What to do when a friend is linked to other windows: the exact line for the user to type. `scope` replaces the
+    list, so it names the windows already linked as well."""
+    names = list(dict.fromkeys(session_record(x)['name'] for x in [sid] + list(f['scope'])))
+    return (f'Send from one of those, or, if that window is closed or your user prefers this one, they can link this '
+            f'window too by typing here (only they can): hypernym dropship scope {friend} {" ".join(names)}')
+
+
 def file_send_check(to: str, sid: str) -> tuple:
     """Every rule a send has, checked BEFORE anything is written: an added sending session, a current unblocked
     mailbox friend, inside its reach, and an approved item for restricted friends.
@@ -2716,7 +2728,7 @@ def file_send_check(to: str, sid: str) -> tuple:
     if 'blocked' in f and f['blocked']:
         return f'Not sent: #{machine} is blocked.', {}
     if sid and 'scope' in f and isinstance(f['scope'], list) and _sid(sid) not in f['scope']:
-        return f'Not sent: #{machine} can only talk with other sessions on this computer; send from one of those.', {}
+        return f'Not sent: #{machine} can only talk with {linked_names(f)}. ' + link_hint(machine, f, sid), {}
     item = ''
     if restricted(f):
         item = approval_for(f, os.environ['DROPSHIP_UNDER'] if 'DROPSHIP_UNDER' in os.environ else '')
@@ -2957,9 +2969,8 @@ def send(to: str, body: str, sid: str = '', expected_peer_id: str = '') -> str:
             return f'#{name} is a restricted friend; it can only be reached on its own authenticated route.'
         if pid and sid and pid in friends_now and 'scope' in friends_now[pid] \
                 and isinstance(friends_now[pid]['scope'], list) and _sid(sid) not in friends_now[pid]['scope']:
-            where_ok = ', '.join(f"#{identity()['name']}/{session_record(x)['name']}" for x in friends_now[pid]['scope'])
-            return (f'Not sent: #{name} can only talk with {where_ok or "no session"}, so its replies could never reach '
-                    f'this window. Send from one of those, or ask your user to make a tracer for this window.')
+            return (f'Not sent: #{name} can only talk with {linked_names(friends_now[pid])}, so its replies could never '
+                    f'reach this window. ' + link_hint(name, friends_now[pid], sid))
         if pid and pid in friends_now and restricted(friends_now[pid]):
             if to == 'all':
                 return f'#{name} is restricted (approved items only); send to it by name, with the approved item.'
