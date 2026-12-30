@@ -3518,18 +3518,12 @@ def hook_error(name: str) -> None:
 def _cope_wake(ev: dict) -> int:
     """After a compaction, cope's wake rides on this hook too: it is in every window, also those opened before cope's own
     wake hook existed (Claude Code reads a window's hook list once, at its start). Returns 2 with the wake written."""
-    stop = ev.get('hook_event_name') == 'Stop'
-    if (ev.get('source') != 'compact' and not stop) or os.environ.get('HYPERNYM_COPE') == '0':
+    if ev.get('source') != 'compact' or os.environ.get('HYPERNYM_COPE') == '0':
         return 0
     try:
         import cope
         if cope.in_codex(ev) or 'cwd' not in ev or 'transcript_path' not in ev:
             return 0
-        if stop:                                          # after the dance: the one nudge that lets it compact
-            # 10 s, not 1.5: cope's ConfigChange hook nudges the moment Claude Code has re-read the setting, and this
-            # fallback must never beat it (2026-12-27: it nudged first in the QA window, before the reload, three
-            # times, and nothing compacted). It only acts in windows opened before that hook existed.
-            return 2 if cope.on_nudge(ev, margin=10.0) == 2 else 0
         return 2 if cope.on_wake(ev) == 2 else 0
     except Exception as e:                                # cope must never stop the mail listener
         log(f'cope wake skipped: {e}')

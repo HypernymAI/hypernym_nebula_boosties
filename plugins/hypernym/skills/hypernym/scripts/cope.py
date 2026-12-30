@@ -734,58 +734,6 @@ def handoff_from_reply(path: Path, since: float, root: Path, sid: str) -> bool:
     return False
 
 
-def other_windows(root: Path, sid: str) -> list:
-    """Live Claude Code windows, other than this one, working inside this project (Claude Code's own
-    ~/.claude/sessions/<pid>.json: sessionId, cwd, pid). The project's settings file reaches ALL of them, so cope never
-    arms the compaction while any is open (the pilot: compact settings are individual; 2026-12-26 a leftover arm showed
-    'Context low (0% remaining)' in every FN7 window)."""
-    out = []
-    try:
-        files = list(CLAUDE_SESSIONS.glob('*.json'))
-    except OSError:
-        return ['(unknown)']
-    for f in files:
-        try:
-            j = json.loads(f.read_text())
-            pid = int(j['pid'])
-            if j['sessionId'] == sid:
-                continue
-            os.kill(pid, 0)                                   # alive?
-            cwd = Path(j['cwd']).resolve()
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        r = root.resolve()
-        if cwd == r or r in cwd.parents:
-            out.append(j['name'] if 'name' in j and j['name'] else j['sessionId'][:8])
-    return out
-
-
-def arm_compaction(root: Path, sid: str, tokens: int) -> bool:
-    st = read_session(sid)
-    if st.get('compact_armed'):
-        return True
-    others = other_windows(root, sid)
-    if others:
-        st['compact_blocked'] = {'at': time.time(), 'others': others[:6]}
-        write_session(sid, st)
-        return False
-    f = root / LOCAL_SETTINGS
-    try:
-        text = f.read_text() if f.exists() else None
-        cur = json.loads(text) if text and text.strip() else {}
-    except (OSError, ValueError):
-        return False                                   # unreadable: never overwrite it; the pilot can /compact
-    if not isinstance(cur, dict):
-        return False
-    window = max(100000, int(tokens))
-    new = dict(cur, autoCompactEnabled=True, env=dict(cur.get('env') or {}, CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(window)))
-    st['compact_armed'] = {'at': time.time(), 'file': str(f), 'before': text, 'window': window}
-    write_session(sid, st)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(f, json.dumps(new, indent=2) + '\n', 0o644)
-    return True
-
-
 def disarm_compaction(sid: str) -> None:
     """Put the project's settings.local.json back exactly as it was before cope armed it."""
     st = read_session(sid)
@@ -976,50 +924,6 @@ def on_wake(ev: dict) -> int:
 CLAUDE_SESSIONS = Path.home() / '.claude' / 'sessions'
 
 
-NUDGE_TEXT = ("COPE — compaction step. If this session was just compacted, do the COPE restart exactly as its initiation "
-              "message says. Otherwise reply only: waiting for the compaction.")
-
-
-def on_nudge(ev: dict, margin: float = 0.0) -> int:
-    """After the dance cope arms the compaction; the window then needs one more request, made AFTER Claude Code has
-    re-read the setting. Carried by cope's ConfigChange hook (Claude Code: "Runs when a configuration file changes during
-    a session"; margin 0: the change is known) and, in windows opened before that hook existed, by Dropship's Stop
-    listener (margin: a short pause, as no reload signal reaches it). Waits for the window to be idle; one nudge only."""
-    sid = ev['session_id']
-    if not session_file(sid).exists():
-        return 0
-    st = read_session(sid)
-    armed = st.get('compact_armed')
-    if not armed or not window_on(sid):
-        return 0
-    if ev.get('hook_event_name') == 'ConfigChange' and ev.get('file_path') and \
-            Path(str(ev['file_path'])).resolve() != Path(armed['file']).resolve():
-        return 0
-    if ev.get('hook_event_name') == 'Stop' and time.time() - armed['at'] > 30:
-        return 0                                              # an old arm: the stale check undoes it
-    start, idle_at = time.time(), None
-    while time.time() - start < 300:
-        st = read_session(sid)
-        if st.get('compact_armed') != armed:
-            _wake_log(sid, [('nudge not needed', ev.get('hook_event_name')), ('compacted or put back', None)])
-            return 0                                          # compacted (or put back) already
-        status = window_status(sid)
-        if status in ('idle', 'shell') or status is None:
-            idle_at = idle_at or time.time()
-            if time.time() - idle_at >= (margin if status else max(margin, 2.0)):
-                if not _claim_wake(sid, armed['at'], 'nudge'):
-                    _wake_log(sid, [('nudge already sent by the other hook', ev.get('hook_event_name'))])
-                    return 0
-                _wake_log(sid, [('nudge', ev.get('hook_event_name')), ('status', status)])
-                sys.stderr.write(NUDGE_TEXT + '\n')
-                return 2
-        else:
-            idle_at = None
-        time.sleep(0.1)
-    _wake_log(sid, [('nudge gave up: never idle in 300 s', ev.get('hook_event_name'))])
-    return 0
-
-
 def _claim_wake(sid: str, armed_at: float, kind: str = 'wake') -> bool:
     """Exactly one wake per compaction: Dropship's listener hook (in every window, even one opened before cope's own wake
     hook existed — Claude Code never re-reads hook lists in a running window, checked live) and cope's own hook both
@@ -1097,61 +1001,205 @@ def out_of_room(path: Path) -> bool:
     return False
 
 
+# ------------------------------------------------------------------------------------------ entering /compact (2026-12-29)
+# Claude Code gives hooks no way to start a compaction (anthropics/claude-code #38925, #66246). The first way tried, a
+# setting in the project's settings.local.json, reached every window of the project and was not picked up by long-open
+# windows: 0 of 6 limits in the pilot's real windows compacted. So cope enters /compact in THIS window's own terminal:
+# tmux by the pane it runs in, Apple Terminal by its tty. No settings, no other window. Only when the window is idle
+# and its input box is EMPTY (checked in the same request that types), so a half-typed thought is never touched.
+PRESS_EVERY_S, PRESS_MAX = 5, 4
+TERMINAL_PRESS = '''on run argv
+	set wanted to item 1 of argv
+	set stepName to item 2 of argv
+	tell application "Terminal"
+		repeat with i from 1 to (count of windows)
+			set n to 0
+			try
+				set n to count of tabs of window i
+			end try
+			repeat with j from 1 to n
+				set y to ""
+				try
+					set y to tty of tab j of window i
+				end try
+				if y is wanted then
+					set s to history of tab j of window i
+					if (count of s) > 8000 then set s to text -8000 thru -1 of s
+					set ls to paragraphs of s
+					repeat with k from (count of ls) to 1 by -1
+						set l to item k of ls
+						if l starts with "\u276f" then
+							if stepName is "enter" then
+								if l contains "/compact" and (count of l) < 14 then
+									do script "" in tab j of window i
+									return "entered"
+								end if
+								return "gone"
+							end if
+							repeat with c in (characters 2 thru -1 of (l & " "))
+								if (contents of c) is not in {" ", tab, (character id 160)} then return "draft"
+							end repeat
+							do script "/compact" in tab j of window i
+							return "sent"
+						end if
+					end repeat
+					return "no box"
+				end if
+			end repeat
+		end repeat
+	end tell
+	return "no tab"
+end run'''
+
+
+def box_empty(screen: str):
+    """Is Claude Code's input box (the last line that starts with its prompt mark) empty? None: no box on screen."""
+    for line in reversed(screen.splitlines()):
+        if line.startswith('\u276f'):
+            return not line[1:].replace('\u00a0', ' ').strip()
+    return None
+
+
+def window_process(sid: str):
+    """(pid, tty) of this window's live Claude Code process, from its own session record; (0, '') when not found."""
+    try:
+        files = list(CLAUDE_SESSIONS.glob('*.json'))
+    except OSError:
+        return 0, ''
+    for f in files:
+        try:
+            j = json.loads(f.read_text())
+            if j['sessionId'] != sid:
+                continue
+            pid = int(j['pid'])
+            os.kill(pid, 0)
+            tty = subprocess.run(['ps', '-o', 'tty=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        return pid, ('/dev/' + tty if tty and not tty.startswith('?') else '')
+    return 0, ''
+
+
+def press_compact(tty: str) -> str:
+    """Enter /compact in the terminal on `tty`: 'sent', 'draft' (something is typed there: left alone), or why not."""
+    if os.environ.get('TMUX') and os.environ.get('TMUX_PANE'):
+        t = ['tmux', '-S', os.environ['TMUX'].split(',')[0]]
+        pane = os.environ['TMUX_PANE']
+        run = lambda *a: subprocess.run(t + list(a), capture_output=True, text=True, timeout=10)
+        try:
+            if run('display-message', '-p', '-t', pane, '#{pane_tty}').stdout.strip() != tty:
+                return 'no pane'
+            empty = box_empty(run('capture-pane', '-p', '-t', pane).stdout)
+            if not empty:
+                return 'no box' if empty is None else 'draft'
+            run('send-keys', '-t', pane, '-l', '/compact')
+            time.sleep(0.3)
+            return 'sent' if run('send-keys', '-t', pane, 'Enter').returncode == 0 else 'tmux failed'
+        except (OSError, subprocess.SubprocessError) as e:
+            return f'tmux: {type(e).__name__}'
+    if sys.platform != 'darwin':
+        return 'no way in'
+    # No timeout: killing osascript mid-request crashed Terminal four times (termbg.py, 2026-10-05).
+    def ask(step):
+        r = subprocess.run(['osascript', '-e', TERMINAL_PRESS, tty, step], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL)
+        return r.stdout.strip() or ('error: ' + r.stderr.strip()[:120])
+    out = ask('type')
+    if out == 'sent':                                         # text and Enter arriving together can be taken for a paste,
+        for _ in range(3):                                    # which leaves the text in the box: then press Enter alone,
+            time.sleep(1.2)                                   # and only if the box holds exactly our own /compact
+            if ask('enter') != 'entered':
+                break
+    return out
+
+
+def wants_compact(st: dict) -> bool:
+    """The dance is done (or the context ran out) and this window has not compacted since."""
+    f = st['fired']
+    return 'limit' in f and ('ready' in f or 'stuck' in f) and not compacted_since_limit(st)
+
+
+def press(sid: str) -> str:
+    """One attempt, in its own process (never inside a hook or the status line)."""
+    st = read_session(sid)
+    if not window_on(sid) or not wants_compact(st) or st['fired'].get('presses', 0) >= PRESS_MAX:
+        return 'not wanted'
+    for _ in range(40):                                       # the turn that just ended is still closing
+        if window_status(sid) in ('idle', 'shell'):
+            break
+        time.sleep(0.25)
+    else:
+        return 'busy'
+    pid, tty = window_process(sid)
+    out = press_compact(tty) if tty else 'no terminal'
+    if out != 'draft' or st['fired'].get('pressed') != 'draft':
+        _wake_log(sid, [('/compact', out)])
+    st = read_session(sid)
+    if wants_compact(st):
+        st['fired']['pressed'] = out
+        if out == 'sent':
+            st['fired']['presses'] = st['fired'].get('presses', 0) + 1
+            st['fired']['pressed_at'] = time.time()
+        write_session(sid, st)
+    return out
+
+
+def start_press(sid: str, now: float = None) -> bool:
+    """Start one attempt in the background; one at a time per window, PRESS_EVERY_S apart, 60 s after one was sent."""
+    now = time.time() if now is None else now
+    st = read_session(sid)
+    if not wants_compact(st) or st['fired'].get('presses', 0) >= PRESS_MAX or now - st['fired'].get('pressed_at', 0) < 60:
+        return False
+    f = HOME / 'wakes' / ('press-' + re.sub(r'[^A-Za-z0-9_.-]', '_', sid))
+    try:
+        private_dir(f.parent)
+        if f.exists():
+            if now - f.stat().st_mtime < PRESS_EVERY_S:
+                return False
+            try:
+                os.kill(int(f.read_text() or 0) or -999999, 0)
+                return False                                  # the last attempt is still running
+            except (OSError, ValueError):
+                pass
+        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'press', sid], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        f.write_text(str(p.pid))
+        return True
+    except OSError:
+        return False
+
+
 def on_stop(ev: dict) -> None:
-    """End of turn. (1) The limit was hit and the dance + handoff did not happen: send Claude back to do it (once).
-    (2) After a compaction, the first finished reply marks the relay consumed."""
-    if not session_file(ev['session_id']).exists():
+    """End of turn. (1) The limit was hit: once the dance and its handoff are there, enter /compact in this window;
+    without them, send Claude back to do the dance (once). (2) After a compaction, the first finished reply marks the
+    relay consumed."""
+    sid = ev['session_id']
+    if not session_file(sid).exists():
         return
-    _stale_arm(ev['session_id'])
-    st = read_session(ev['session_id'])
-    if window_on(ev['session_id']) and not st.get('compact_armed') and out_of_room(Path(ev['transcript_path'])) \
-            and 'stuck' not in st['fired']:
-        # The context ran out ('Prompt is too long'): nothing more can be said in this window, so no dance; arm now
-        # and the nudge's request compacts it (a request started by cope's wake compacts: tested 2026-12-27).
-        st['fired'].setdefault('limit', time.time())
-        st['fired']['stuck'] = st['fired']['nudged'] = time.time()
-        write_session(ev['session_id'], st)
-        root = project_root(ev['cwd'])
-        if not arm_compaction(root, ev['session_id'], max(100000, load(ev['session_id'])['limit'] - 200000)):
-            st = read_session(ev['session_id'])
-            others = ', '.join(st['compact_blocked']['others']) if st.get('compact_blocked') else 'another window'
-            print(json.dumps({'systemMessage': f"Cope: this window ran out of context. Other windows are open in this "
-                              f"project ({others}), so type /compact here; the restart happens by itself."}))
+    st = read_session(sid)
+    if window_on(sid) and not wants_compact(st) and out_of_room(Path(ev['transcript_path'])):
+        st['fired'].setdefault('limit', time.time())          # nothing more can be said here: no dance, just compact
+        st['fired']['stuck'] = time.time()
+        write_session(sid, st)
+    if window_on(sid) and wants_compact(st):
+        start_press(sid)
         return
-    if 'limit' in st['fired'] and not st.get('compact_armed') and 'nudged' not in st['fired'] \
-            and window_on(ev['session_id']):
+    if 'limit' in st['fired'] and window_on(sid) and not compacted_since_limit(st):
         root = project_root(ev['cwd'])
-        handoff = cope_dir(root, ev['session_id']) / HANDOFF
+        handoff = cope_dir(root, sid) / HANDOFF
         fresh = (handoff.exists() and handoff.stat().st_mtime >= st['fired']['limit']) or \
-            handoff_from_reply(Path(ev['transcript_path']), st['fired']['limit'], root, ev['session_id'])
-        if fresh and not compacted_since_limit(st):
-            tokens = context_tokens(Path(ev['transcript_path'])) or load(ev['session_id'])['limit']
-            if not arm_compaction(root, ev['session_id'], tokens):
-                st = read_session(ev['session_id'])
-                if 'told' not in st['fired'] and st.get('compact_blocked'):
-                    st['fired']['told'] = time.time()
-                    st['fired']['nudged'] = time.time()
-                    write_session(ev['session_id'], st)
-                    others = ', '.join(st['compact_blocked']['others'])
-                    print(json.dumps({'systemMessage': "Cope: the compact dance is done. Other windows are open in this "
-                                      f"project ({others}), and compacting this one by itself would reach them too, so: "
-                                      "type /compact here. The restart and carrying on happen by themselves."}))
-                return
-            st = read_session(ev['session_id'])
-            if 'nudged' not in st['fired']:
-                # No nudge from here: its request left 21 ms after the setting was written, before Claude Code had
-                # re-read it, and nothing compacted (seen live 2026-12-26). The nudge comes from on_nudge once Claude
-                # Code has picked the setting up (ConfigChange) and the window is idle.
-                st['fired']['nudged'] = time.time()
-                write_session(ev['session_id'], st)
+            handoff_from_reply(Path(ev['transcript_path']), st['fired']['limit'], root, sid)
+        if fresh or 'forced' in st['fired']:                  # danced (or asked twice): never sit there
+            st['fired']['ready'] = time.time()
+            write_session(sid, st)
+            start_press(sid)
             return
-        if not fresh and 'forced' not in st['fired']:
-            st['fired']['forced'] = time.time()
-            write_session(ev['session_id'], st)
-            tokens = context_tokens(Path(ev['transcript_path']))
-            print(json.dumps({'decision': 'block',
-                              'reason': threshold_text(root, ev['session_id'], load(ev['session_id']), tokens or load(ev['session_id'])['limit'])}))
-            return
+        st['fired']['forced'] = time.time()
+        write_session(sid, st)
+        cfg = load(sid)
+        tokens = context_tokens(Path(ev['transcript_path'])) or cfg['limit']
+        print(json.dumps({'decision': 'block', 'reason': threshold_text(root, sid, cfg, tokens)}))
+        return
     if st['armed'] is None or st['consumed']:
         return
     if not replied_since_compact(Path(ev['transcript_path'])):
@@ -1220,9 +1268,7 @@ def bang(st: dict, event: dict, now: float) -> str:
     """A white braille ! that pulses once the compact dance is done (or the context ran out) and until the compaction
     starts (pilot, 2026-12-28: "I cannot tell whether it triggered the compact dance"). Always one character, blank
     otherwise, so nothing on the line shifts."""
-    f = st['fired']
-    waiting = 'limit' in f and not compacted_since_limit(st) and ('nudged' in f or 'stuck' in f or 'told' in f)
-    if not waiting:
+    if not wants_compact(st):
         return '⠀'
     c = (255, 255, 255) if int(now * 2) % 2 == 0 else (120, 120, 130)
     return f"\x1b[1;38;2;{c[0]};{c[1]};{c[2]}m{BANG}\x1b[0m"
@@ -1242,6 +1288,10 @@ def zone(event: dict, now: float = None) -> str:
     tp = event['transcript_path'] if 'transcript_path' in event and isinstance(event['transcript_path'], str) else ''
     tokens = context_tokens(Path(tp)) if tp else None
     mark = brand.icon(brand.COPE_ICON)
+    if 'limit' in st['fired'] and not wants_compact(st) and tp and not compacted_since_limit(st) and out_of_room(Path(tp)):
+        st['fired']['stuck'] = now                              # 'Prompt is too long' ends a turn without a Stop hook
+        write_session(sid, st)
+    start_press(sid, now)                                       # the backstop: every window, every second
     light = sun_slot(st, tokens, cfg['limit'], now) + bang(st, event, now)
     intro = brand.intro_progress(f"intro:{sid}", now)
     if intro is not None and intro >= 1:
@@ -1255,7 +1305,12 @@ def zone(event: dict, now: float = None) -> str:
     return left + mark + right + light
 
 
-if __name__ == '__main__' and sys.argv[1:] == ['zone']:
+if __name__ == '__main__' and len(sys.argv) == 3 and sys.argv[1] == 'press':
+    try:
+        press(sys.argv[2])
+    except Exception as e:
+        _wake_log(sys.argv[2], [('/compact failed', f'{type(e).__name__}: {e}')])
+elif __name__ == '__main__' and sys.argv[1:] == ['zone']:
     try:
         print(zone(json.load(sys.stdin)))
     except Exception:                                           # the status line never shows a traceback
