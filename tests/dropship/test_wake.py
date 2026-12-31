@@ -34,7 +34,8 @@ class WakeTests(unittest.TestCase):
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
         d.codex_bin = lambda: str(fake)
         d.WAKE_CHECK_S, d.WAKE_GAP_S = 0.1, 0.5
-        for f in (d.INBOX, d.SESSIONS / f'{CODEX_SID}.json', d.HOME / 'wakes.json', d.HOME / 'wakes_seen.json'):
+        for f in (d.INBOX, d.SESSIONS / f'{CODEX_SID}.json', d.HOME / 'wakes.json', d.HOME / 'wakes_seen.json',
+                  d.HOME / 'wakes_queued.json'):
             if f.exists():
                 f.unlink()
         d.save(d.SESSIONS / f'{CODEX_SID}.json', {
@@ -97,17 +98,53 @@ class WakeTests(unittest.TestCase):
         d.wake_seen(CODEX_SID)                              # the hook saw the first wake run
         self.assertEqual(len(self.run_loop(0.8)), 1, 'now the new mail gets its wake')
 
-    def test_no_wake_while_the_codex_window_is_mid_turn(self):
-        rollout = Path(HOME) / 'rollout-busy.jsonl'
-        rollout.write_text('{}')                              # written just now: the turn is still running
+    def _rollout(self, *marks, quiet_s=0):
+        rollout = Path(HOME) / 'rollout-turns.jsonl'
+        rollout.write_text(''.join('{"timestamp":"t","ordinal":1,"type":"event_msg","payload":{"type":"%s"}}\n' % m for m in marks))
+        t = time.time() - quiet_s
+        os.utime(rollout, (t, t))
+        d._turns.clear()
         rec = d.session_record(CODEX_SID)
         rec['transcript'] = str(rollout)
         d.save(d.SESSIONS / f'{CODEX_SID}.json', rec)
+        return rollout
+
+    def _mail(self):
         d.append_inbox({'dir': 'in', 'via': 'local', 'from': 'chris', 'to': 'chris', 'owner': CODEX_SID, 'body': 'hi'})
-        self.assertEqual(self.run_loop(0.6), [], 'busy: it will read its mail itself; nothing queued to go stale')
-        old = time.time() - d.CODEX_IDLE_S - 5
-        os.utime(rollout, (old, old))                         # quiet for a while: idle
-        self.assertEqual(len(self.run_loop(0.6)), 1)
+
+    def test_no_wake_during_a_long_quiet_turn_then_exactly_one(self):
+        """2026-12-31: a day-long turn, silent for up to 81 minutes at a time, ended in ~70 stale notices."""
+        rollout = self._rollout('task_complete', 'task_started', quiet_s=81 * 60)
+        for _ in range(5):                                    # mail comes and is read, over and over, in the same turn
+            self._mail()
+            self.assertEqual(self.run_loop(0.3), [], 'the turn is open, however quiet: nothing is queued')
+            rec = d.session_record(CODEX_SID); rec['n'] = d.inbox()[-1]['n']
+            d.save(d.SESSIONS / f'{CODEX_SID}.json', rec)
+        self._mail()                                          # one arrives and is still unread when the turn ends
+        with open(rollout, 'a') as f:
+            f.write('{"timestamp":"t","ordinal":2,"type":"event_msg","payload":{"type":"task_complete"}}\n')
+        self.assertEqual(len(self.run_loop(0.8)), 1, 'the turn ended: one wake for what is unread')
+
+    def test_turn_markers(self):
+        for marks, is_open in ((('task_started',), True), (('task_started', 'task_complete'), False),
+                               (('task_started', 'turn_aborted'), False), ((), False)):
+            self.assertEqual(d.codex_turn_open(str(self._rollout(*marks))), is_open, marks)
+        r = self._rollout('task_started')
+        with open(r, 'a') as f:                               # the words quoted inside a message are not a marker
+            f.write(json.dumps({'type': 'x', 'text': '"type":"event_msg","payload":{"type":"task_complete"'}) + '\n')
+            f.write('x' * (9 * 1024 * 1024) + '\n')          # and the marker is more than one block back
+        self.assertTrue(d.codex_turn_open(str(r)))
+        d._turns.clear()
+        self.assertTrue(d.codex_turn_open(str(r)), 'found again reading backwards')
+
+    def test_a_codex_that_died_mid_turn_is_not_busy_for_ever(self):
+        self._rollout('task_started')
+        rec = dict(d.session_record(CODEX_SID), host=4242)
+        real, d.pid_alive = d.pid_alive, lambda p: False
+        try:
+            self.assertFalse(d.codex_busy(rec))
+        finally:
+            d.pid_alive = real
 
     def test_restart_does_not_rewake(self):
         d.append_inbox({'dir': 'in', 'via': 'local', 'from': 'chris', 'to': 'chris', 'to_s': 'codex-box',

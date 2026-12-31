@@ -204,17 +204,59 @@ WAKE_CHECK_S, WAKE_GAP_S, WAKE_TRIES = 2.0, 120.0, 2
 WAKE_PENDING_S = 1800.0                                  # a queued Codex wake not yet run blocks more, up to this long
 
 
-CODEX_IDLE_S = 20.0                                      # a Codex thread whose session file is this quiet is idle
+CODEX_TURN_MAX_S = 12 * 3600.0                           # an open turn whose file is this old is not believed any more
+_TURN = re.compile(rb'"type":\s*"event_msg",\s*"payload":\s*\{\s*"type":\s*"(task_started|task_complete|turn_aborted)"')
+_turns = {}                                              # rollout path -> (bytes read so far, a turn is open)
+
+
+def codex_turn_open(path: str) -> bool:
+    """Is this Codex thread in the middle of a turn? Codex writes task_started / task_complete / turn_aborted into the
+    session file; the last one decides. The file can be hundreds of MB: the first look reads backwards to the newest
+    marker, later looks read only what was added. (Marker text quoted inside a message is escaped, so never matches.)"""
+    size = Path(path).stat().st_size
+    done, is_open = _turns[path] if path in _turns else (-1, False)
+    if done == size:
+        return is_open
+    overlap, step = 256, 8 * 1024 * 1024
+    with open(path, 'rb') as f:
+        if 0 <= done < size:
+            f.seek(max(0, done - overlap))
+            hits = _TURN.findall(f.read(size - max(0, done - overlap)))
+            is_open = hits[-1] == b'task_started' if hits else is_open
+        else:
+            end, is_open = size, False
+            while end > 0:
+                start = max(0, end - step)
+                f.seek(start)
+                hits = _TURN.findall(f.read(min(size, end + overlap) - start))
+                if hits:
+                    is_open = hits[-1] == b'task_started'
+                    break
+                end = start
+    _turns[path] = (size, is_open)
+    return is_open
 
 
 def codex_busy(rec: dict) -> bool:
-    """A Codex thread in the middle of a turn keeps writing its rollout file. Codex can't take back a queued prompt,
-    so a wake queued now would run after the turn, usually after the mail was already read: don't queue one."""
+    """A Codex window in the middle of a turn. Codex can't take back a queued prompt, so a wake queued now runs after
+    the turn, when its mail was usually read already. Up to 0.7.128 a session file quiet for 20 s counted as idle: one
+    long tool call is quieter than that (81 minutes, measured), and a day-long turn ended in ~70 stale notices."""
     try:
         t = rec['transcript'] if 'transcript' in rec else ''
-        return bool(t) and time.time() - Path(t).stat().st_mtime < CODEX_IDLE_S
+        if not t or not codex_turn_open(t):
+            return False
+        host = rec['host'] if 'host' in rec and isinstance(rec['host'], int) else 0
+        if host and not pid_alive(host):
+            return False                                 # Codex went away mid-turn: that turn never ends
+        return time.time() - Path(t).stat().st_mtime < CODEX_TURN_MAX_S
     except OSError:
         return False
+
+
+def wakes_queued() -> dict:
+    """sid -> when its last Codex wake was queued. Kept apart from the retry state, which reading the mail clears."""
+    w = load(HOME / 'wakes_queued.json', {})
+    return w if isinstance(w, dict) else {}
 
 
 def wakes_seen() -> dict:
@@ -1797,10 +1839,11 @@ class Courier:
                 last_n, tries, last_t = tried[sid] if sid in tried else (0, 0, 0.0)
                 if tries < 0 and cursor < last_n:
                     continue                              # one successful wake covers all mail until a read
-                if not agy and tries < 0 and last_t > wakes_seen().get(sid, 0) and time.time() - last_t < WAKE_PENDING_S:
-                    continue                              # the last queued wake hasn't run yet: never stack another
                 if not agy and codex_busy(r):
-                    continue                              # mid-turn: it reads its mail itself; a queued notice goes stale
+                    continue                              # mid-turn: a queued notice goes stale; looked at again after
+                sent = 0 if agy else wakes_queued().get(sid, 0)
+                if sent > wakes_seen().get(sid, 0) and time.time() - sent < WAKE_PENDING_S:
+                    continue                              # the last queued wake hasn't run yet: never stack another
                 if newest != last_n or tries < 0:
                     tries = 0                             # new mail since the last wake: a fresh batch
                 if tries >= WAKE_TRIES or time.time() - last_t < WAKE_GAP_S:
@@ -1820,6 +1863,8 @@ class Courier:
                     res = subprocess.run([codex, 'queue', '--thread', sid, '--resume', '--message', notice],
                                          capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
                     ok = res.returncode == 0
+                    if ok:
+                        save(HOME / 'wakes_queued.json', dict(wakes_queued(), **{sid: time.time()}))
                     log(f"woke codex {r['name']} ({sid}) for {len(mine)} message(s): "
                         f"{'queued' if ok else 'FAILED ' + (res.stderr or res.stdout).strip()[:160]}")
                 except (OSError, subprocess.SubprocessError) as e:
