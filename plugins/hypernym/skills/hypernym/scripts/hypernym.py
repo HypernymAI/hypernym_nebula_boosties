@@ -444,12 +444,22 @@ def describe(info: dict, pkg: Path) -> list:
 AUTO_QUESTION = "auto"
 
 # What the two plugins are, in the Pilot's words (Hypernym and Nebula capitalized in prose, lowercase in commands).
+# What works at once comes first; repo analysis is last, optional and by invitation (the Pilot, 2026-12-31: agents were
+# answering "what is this?" with "sign in to Hypernym").
 ABOUT = (
+    "Everything here works right away, with no account and nothing to sign in to:",
     "Nebula — the local shield: flags fabricated confession, decision hand-back, claims beyond evidence and forced "
     "repetition in Claude's replies; sends nothing.",
-    "Hypernym — the Zephyr connector: analyzes the repo you're in on Hypernym's server and loads the result into "
-    "the session as a context package; never sends source code.",
+    "Dropship — your agents message each other, and send files and secrets, across your windows, your computers and "
+    "the friends you pair with. Start: /rename the window, then hypernym dropship add",
+    "Cope — when a Claude Code window fills up, it hands its work over, compacts by itself and picks up again. Start: "
+    "hypernym cope on",
+    "Say \"hypernym\" for the whole menu.",
+    "Optional, by invitation: repo analysis (Zephyr), a compressed map of the repo you're in, made on Hypernym's server. "
+    "It is the only part that has a sign-in.",
 )
+NO_LOGIN_NEEDED = ("You don't need it: the shield, Dropship and cope all work without signing in. Only repo analysis "
+                   "(optional, by invitation) uses a sign-in.")
 # TWO MARKETPLACES (2026-10-12): the shield from hypernym-nebula (public), the Zephyr connector from hypernym-nebula-pro —
 # a Nebula user ADDS Pro; nothing is uninstalled.
 PRO = "HypernymAI/hypernym_nebula_boosties"
@@ -730,9 +740,10 @@ def enroll(url: str, minutes: float) -> dict:
     try:
         node = raw_json(url, 'GET', '/api/github/login/enroll/node')['node_address']
     except urllib.error.HTTPError as e:
-        sys.exit(f"{url} does not offer sign-in: {http_error_text(e)}")
+        sys.exit(f"Sign-in isn't available right now ({url}: {http_error_text(e)}). {NO_LOGIN_NEEDED}")
     except (urllib.error.URLError, OSError) as e:
-        sys.exit(f"{url} unreachable: {e}")
+        sys.exit(f"Sign-in isn't available right now: Hypernym's analysis server isn't answering ({e}). "
+                 f"{NO_LOGIN_NEEDED}")
     body = json.dumps({'device': device, 'label': f"hypernym plugin on {socket.gethostname()}",
                        'scopes': ','.join(sorted(DEVICE_SCOPES))}).encode()
     start_path = '/api/github/login/enroll/start'
@@ -1251,8 +1262,9 @@ def main() -> None:
         cmd_about(args, servers)
         return
     if not servers and args.cmd != 'login':
-        print("Not signed in. Say \"hypernym login\" (GitHub in the browser, invite-only), or hypernym login "
-              f"--key YOUR_KEY, or set HYPERNYM_API_KEY (and HYPERNYM_API_URL if not {DEFAULT_URL}).")
+        print("That's repo analysis, which is optional and by invitation, and this computer isn't connected to it. "
+              + NO_LOGIN_NEEDED + "\nIf you have an invitation: say \"hypernym login\" (GitHub in the browser), or "
+              f"hypernym login --key YOUR_KEY, or set HYPERNYM_API_KEY (and HYPERNYM_API_URL if not {DEFAULT_URL}).")
         sys.exit(2)
     commands = {'help': cmd_help, 'floats': cmd_floats, 'analyze': cmd_analyze, 'wait': cmd_wait,
                 'sync': cmd_sync, 'packages': cmd_packages, 'load': cmd_load, 'statuscache': cmd_statuscache,

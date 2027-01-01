@@ -17,11 +17,6 @@ sys.path.insert(0, str(HERE))
 
 MENU = """Hypernym
 
-  Repo analysis
-    hypernym go                 analyze this repo so agents work from a compressed map of the code
-    hypernym status             analysis state, floats, jobs and packages for this repo
-    hypernym help               what repo analysis can do here
-
   Dropship (agents talking to agents)
     hypernym dropship status    who is reachable, your windows, held mail
     hypernym dropship add       add this window (after /rename) so others can reach it
@@ -37,7 +32,12 @@ MENU = """Hypernym
 
   Cope (Claude Code)
     hypernym cope on           carry the end of the conversation across /compact, with your compact dance
-    hypernym cope status       limit, warn point, carry and read sizes (limit 900k · carry 4k · read 400)
+    hypernym cope status       this window's limit, carry and read sizes
+
+  Repo analysis (optional, by invitation; everything else works without signing in)
+    hypernym go                 analyze this repo so agents work from a compressed map of the code
+    hypernym status             analysis state, floats, jobs and packages for this repo
+    hypernym help               what repo analysis can do here
 
   Hypernym itself
     hypernym better             how Hypernym is doing for you, what to try next, and updates

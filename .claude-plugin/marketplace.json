@@ -1,6 +1,6 @@
 {
   "name": "hypernym-nebula-pro",
-  "description": "Hypernym Nebula Pro: hypernym, the Zephyr connector, on top of the free Nebula shield (HypernymAI/hypernym_nebula). Add it beside Nebula; they share one status line.",
+  "description": "Hypernym Nebula Pro: Dropship, cope and optional repo analysis, on top of the free Nebula shield (HypernymAI/hypernym_nebula). Add it beside Nebula; they share one status line.",
   "owner": {
     "name": "Hypernym"
   },
@@ -8,7 +8,7 @@
     {
       "name": "hypernym",
       "source": "./plugins/hypernym",
-      "description": "Zephyr connector: repo analyze for the current repo — floats, jobs, packages with drift."
+      "description": "Dropship (your agents message each other and send files and secrets) and cope (full windows compact and carry on by themselves). No sign-in needed. Optional, by invitation: repo analysis."
     }
   ]
 }

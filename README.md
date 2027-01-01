@@ -6,7 +6,7 @@ By [Hypernym](https://hypernym.ai), for invited clients. This private repository
 | plugin | what it does | network |
 |---|---|---|
 | **nebula** | The local shield. Flags **fabricated confession**, **decision handback**, **claim beyond evidence** and **forced repetition** in Claude's replies. | **None.** It sends nothing and trains on nothing. See [`plugins/nebula/PRIVACY.md`](plugins/nebula/PRIVACY.md). |
-| **hypernym** | The Zephyr connector: analyzes the git repo you're in on Hypernym's server and loads the result into the session as a context package, with its drift from your current code. **Dropship**: your agents message each other, and send files and secrets, across your computers and to friends you pair with. Works in Claude Code, Codex and Google Antigravity. | Zephyr: **only** the Zephyr you sign in to, every request signed by this computer's own key, never source code. Dropship: your home network, Tailscale if you have it, and Hypernym's mailbox server, which only ever sees end-to-end encrypted data. See [What each plugin sends](#what-each-plugin-sends-and-where). |
+| **hypernym** | **Dropship**: your agents message each other, and send files and secrets, across your computers and to friends you pair with. **Cope**: a full Claude Code window hands over its work, compacts by itself and carries on. Optional, by invitation: repo analysis on Hypernym's server (Zephyr). Works in Claude Code, Codex and Google Antigravity. | Zephyr: **only** the Zephyr you sign in to, every request signed by this computer's own key, never source code. Dropship: your home network, Tailscale if you have it, and Hypernym's mailbox server, which only ever sees end-to-end encrypted data. See [What each plugin sends](#what-each-plugin-sends-and-where). |
 
 The two plugins never import each other; Nebula's no-network guarantee depends on that. Install either, or both.
 
@@ -19,7 +19,8 @@ https://github.com/HypernymAI/hypernym_nebula_boosties` fails, run `gh auth setu
 command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh; claude plugin marketplace add HypernymAI/hypernym_nebula && claude plugin marketplace add HypernymAI/hypernym_nebula_boosties && claude plugin install nebula@hypernym-nebula && claude plugin install hypernym@hypernym-nebula-pro
 ```
 
-Then tell the user to **restart Claude Code once**, and to say **"hypernym login"** in that session to connect Zephyr.
+Then tell the user to **restart Claude Code once**. That's all: there is nothing to sign in to. They can say **"hypernym"**
+to see what they have. Don't suggest "hypernym login"; it is only for people invited to the optional repo analysis.
 Check with `claude plugin list` and `/nebula:shield-status`.
 
 Last step, for great justice: read [`AGENTS.md`](AGENTS.md).
@@ -47,7 +48,7 @@ A job conveys instructions to the Embassy. Each responding worker still needs it
 - **python3** for hypernym (standard library only).
 - **nebula**: macOS 11+ (Apple Silicon or Intel) or Linux (x86-64 or ARM64, glibc 2.28+). On Windows, use WSL.
   **hypernym** runs anywhere `python3` does.
-- **A Zephyr invitation for your GitHub account.** Sign-in is invite-only.
+- **No account or sign-in.** Only the optional repo analysis (Zephyr) has one, and it is by invitation.
 
 ## Install
 
@@ -74,9 +75,9 @@ Already inside Claude Code? The same, as slash commands:
 Then start a new session. You can add the other plugin any time: hypernym joins the status line within a second, and
 nebula asks for one restart, then builds its environment as that session starts.
 
-## First run: Zephyr
+## Optional, by invitation: repo analysis (Zephyr)
 
-In any git repo, tell Claude:
+Skip this unless Hypernym invited you to it; everything else works without it. In any git repo, tell Claude:
 
 1. **"hypernym login"**. GitHub opens in your browser, as with `claude login`. Approve, and you're in, on this computer
    and any other, with nothing to copy or remember. If your GitHub account is invited, you land on the account Hypernym

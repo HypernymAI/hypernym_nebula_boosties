@@ -10,7 +10,9 @@ than REFRESH_S and no refresh is in flight, it starts one detached and shows the
 
 THE ROW (the Pilot's design, 2026-09-29 — only these states; no prefix, no counts, no drift, no account or balance;
 the server name only when more than one server is configured):
-    ⢤⣶⡾ say "hypernym login"                   not signed in / signed out
+    ⢤⣶⡾                                        never signed in: the icon alone (2026-12-31: a permanent "hypernym login"
+                                               here had agents telling everyone to sign in to something nobody needs)
+    ⢤⣶⡾ say "hypernym login"                   signed in before, and that sign-in has expired (401)
     ⢤⣶⡾ top up to keep going — portal.hypernym.ai/plan   the Zephyr asked for credit (402 insufficient_credit)
     ⢤⣶⡾ ranking files                          a job before its files start: a plain word per stage, no counter
     ⢤⣶⡾ [ analyzing 15/37 files 41% ] ⣀⣤⣶⣿⣦⣀⣄⣤   files running: the row's background fills with a lighter blue
@@ -332,7 +334,7 @@ def render(c: dict, session_id: str, key: str, stale: bool, icon: str) -> str:
 def main() -> None:
     event = json.load(sys.stdin)
     if not signed_in():
-        print(f"{CLOUD} {SKY}{LOGIN}{RESET}")
+        print(CLOUD)
         return
     if 'workspace' in event and 'current_dir' in event['workspace']:
         cwd = event['workspace']['current_dir']

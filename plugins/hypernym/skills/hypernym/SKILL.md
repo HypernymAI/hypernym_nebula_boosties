@@ -1,9 +1,14 @@
 ---
 name: hypernym
-description: Update the installed Hypernym plugin when the user says "hypernym update"; otherwise manage Hypernym repo analysis, floats, jobs, packages, status and login. Use for "hypernym status", "hypernym go", "hypernym analyze", "hypernym help", "hypernym login", or requests to load this repo's Hypernym context.
+description: Update the installed Hypernym plugin when the user says "hypernym update"; explain what Hypernym is ("what is this?"); otherwise manage optional repo analysis, floats, jobs, packages and status. Use for "hypernym status", "hypernym go", "hypernym analyze", "hypernym help", "hypernym login", or requests to load this repo's Hypernym context.
 ---
 
 # Hypernym
+
+**Nobody needs to sign in to use Hypernym.** The shield, Dropship and cope work right after install. Only repo analysis
+(Zephyr) has a sign-in, and it is optional and by invitation. Never tell a user to sign in as a setup step, as an answer
+to "what is this?", or because something looks unconfigured. Mention it only if they ask to log in or ask for repo
+analysis. If sign-in fails because the server isn't answering, say so once, say everything else works, and don't retry.
 
 ## "hypernym update" — update the installed plugin
 
@@ -111,8 +116,8 @@ dialog shows what is sent, the cost and who pays, and it is their only decision.
 python3 <skill dir>/scripts/hypernym.py about
 ```
 
-Prints what the two plugins are (Nebula, the local shield; Hypernym, the Zephyr connector) and the install and
-update lines. Works before sign-in. Show it as-is.
+Prints what Hypernym is (the shield, Dropship, cope, and optional repo analysis) and the install and update lines.
+Show it as-is. Use it for "what is this?" too; the answer is never "sign in".
 
 ## At session start (automatic)
 
@@ -190,7 +195,9 @@ machine can read them.
   never does. Mention the drift when you load it: files that changed since the package describe older code.
   The status line shows "analysis in use" once this session has loaded it.
 
-## Setup — login and GitHub
+## Repo analysis only: login and GitHub
+
+Only when the user asks for it. It is optional and by invitation; nothing else needs it.
 
 "hypernym login" signs in through the browser, like `claude login`: it opens GitHub, the user approves, done. It
 is the same on every machine — first time or tenth — with nothing to copy, remember or type. Sign-in is

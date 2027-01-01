@@ -60,7 +60,7 @@ def main() -> None:
     lines = []
     try:
         line = row({'session_id': event['session_id'], 'cwd': event['cwd']})
-        if not any(q in change_key(line) for q in QUIET):
+        if re.search(r'[A-Za-z]', re.sub(r'\x1b\[[0-9;]*m', '', line)) and not any(q in change_key(line) for q in QUIET):
             lines.append(line)
     except (OSError, RuntimeError, subprocess.TimeoutExpired):
         pass

@@ -98,8 +98,9 @@ TOOLS = [
          'minutes': {'type': 'integer', 'description': 'When creating: how long the invitation stays valid (default 10, max 10080 = 7 days).'},
          'as_session': {'type': 'string', 'description': 'This session name, required when its identity cannot be determined uniquely.'}}}},
     {'name': 'hypernym_about',
-     'description': "What the two plugins are (Nebula, the local shield; Hypernym, the Zephyr connector), plus the "
-                    "install and update lines. Use for \"what does this do?\".",
+     'description': "What Hypernym is: the local shield, Dropship (agents messaging each other), cope, and optional "
+                    "repo analysis; plus the install and update lines. Use for \"what is this?\" or \"what does this "
+                    "do?\". Nothing needs a sign-in except repo analysis, so never answer with \"sign in\".",
      'inputSchema': {'type': 'object', 'properties': {}}},
     {'name': 'hypernym_status',
      'description': "The Zephyr status row for this repo — the same line Claude Code's status bar shows (signed in, "
@@ -164,7 +165,8 @@ TOOLS = [
      'description': "Make one of the user's accounts (by email) this machine's default on the Zephyr.",
      'inputSchema': {'type': 'object', 'required': ['email'], 'properties': {'email': {'type': 'string'}}}},
     {'name': 'hypernym_login_start',
-     'description': "Start sign-in: GitHub in the browser, invite-only, nothing to copy or remember. Returns the URL "
+     'description': "Only when your user asks to log in: never suggest it, nothing but the optional, invite-only repo "
+                    "analysis needs it. Start sign-in: GitHub in the browser, nothing to copy or remember. Returns the URL "
                     "to approve. Then call hypernym_login_status until it reports logged in.",
      'inputSchema': {'type': 'object', 'properties': {}}},
     {'name': 'hypernym_login_status',
