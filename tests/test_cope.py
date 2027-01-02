@@ -513,8 +513,8 @@ class Relay(unittest.TestCase):
 
     def test_enters_compact_once_the_dance_is_done_and_touches_no_settings(self):
         sid, ev = self._danced()
-        with patch.object(cope, 'window_process', lambda s: (1, '/dev/ttys999')), \
-                patch.object(cope, 'press_compact', lambda tty: 'sent') as _:
+        with patch.object(cope, 'window_process', lambda s: (1, '/dev/ttys999', '')), \
+                patch.object(cope, 'press_compact', lambda tty, known='': 'sent') as _:
             self.assertEqual(cope.press(sid), 'sent')
         st = cope.read_session(sid)
         self.assertEqual((st['fired']['presses'], st['fired']['pressed']), (1, 'sent'))
@@ -523,8 +523,8 @@ class Relay(unittest.TestCase):
 
     def test_a_half_typed_thought_is_left_alone_and_tried_again(self):
         sid, _ev = self._danced()
-        with patch.object(cope, 'window_process', lambda s: (1, '/dev/ttys999')), \
-                patch.object(cope, 'press_compact', lambda tty: 'draft'):
+        with patch.object(cope, 'window_process', lambda s: (1, '/dev/ttys999', '')), \
+                patch.object(cope, 'press_compact', lambda tty, known='': 'draft:half typed'):
             self.assertEqual(cope.press(sid), 'draft')
         self.assertNotIn('presses', cope.read_session(sid)['fired'], 'a draft uses up no attempt')
         self.assertTrue(cope.wants_compact(cope.read_session(sid)), 'still wanted: the ! stays')
@@ -547,6 +547,38 @@ class Relay(unittest.TestCase):
             cope.zone(ev)
         self.assertIn('stuck', cope.read_session(sid)['fired'])
         self.assertEqual(started, [sid])
+
+    def test_text_left_in_the_box_is_tucked_away_after_a_minute(self):
+        """Live 2026-12-30..01-02: Claude Code's grey suggestion read as a draft and held windows for up to 12 hours."""
+        sid, _ev = self._danced()
+        asked = []
+        def fake(tty, known=''):
+            asked.append(known)
+            return 'sent' if known else 'draft:' + text
+        for text, tucked in (('yes, try the last minute', True), ('1. Yes', False)):
+            st = cope.read_session(sid); st['fired'] = {'limit': time.time() - 5, 'ready': time.time()}; cope.write_session(sid, st)
+            with patch.object(cope, 'window_process', lambda s: (1, '/dev/ttys999', '')), patch.object(cope, 'press_compact', fake):
+                self.assertEqual(cope.press(sid), 'draft', 'just seen: left alone')
+                self.assertEqual(cope.press(sid), 'draft', 'not a minute yet')
+                st = cope.read_session(sid); st['fired']['draft'][1] -= cope.DRAFT_S; cope.write_session(sid, st)
+                self.assertEqual(cope.press(sid), 'sent' if tucked else 'draft', text)
+        self.assertEqual(asked, ['', '', 'yes, try the last minute', '', '', ''], 'a question is never touched')
+
+    def test_a_background_window_is_attached_to(self):
+        sid, _ev = self._danced()
+        with patch.object(cope, 'window_process', lambda s: (1, '/dev/ttys999', 'job12345')), \
+                patch.object(cope, 'press_background', lambda job, known: 'sent' if job == 'job12345' else 'wrong'):
+            self.assertEqual(cope.press(sid), 'sent')
+
+    def test_a_turn_stopped_before_the_dance_does_not_wait_for_ever(self):
+        sid, ev = self._danced()
+        st = cope.read_session(sid); st['fired'] = {'limit': time.time() - cope.STALLED_S - 5}; cope.write_session(sid, st)
+        with patch.object(cope, 'start_press', lambda *a: False):
+            cope.zone(ev)
+            self.assertNotIn('ready', cope.read_session(sid)['fired'], 'the conversation is still moving')
+            old = time.time() - cope.STALLED_S - 5; os.utime(self.tp, (old, old))
+            cope.zone(ev)
+        self.assertIn('ready', cope.read_session(sid)['fired'])
 
     def test_nothing_written_in_plugin_folder(self):
         self.assertFalse(any(SCRIPTS.glob('__pycache__/cope*')))

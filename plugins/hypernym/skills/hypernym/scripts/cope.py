@@ -1007,10 +1007,15 @@ def out_of_room(path: Path) -> bool:
 # windows: 0 of 6 limits in the pilot's real windows compacted. So cope enters /compact in THIS window's own terminal:
 # tmux by the pane it runs in, Apple Terminal by its tty. No settings, no other window. Only when the window is idle
 # and its input box is EMPTY (checked in the same request that types), so a half-typed thought is never touched.
-PRESS_EVERY_S, PRESS_MAX = 5, 4
+# 2027-01-02, from four days of real logs: every long wait (up to 12 hours overnight) was text in the box, often Claude
+# Code's own grey suggestion, which a terminal can't tell from typing. So text that has not changed for DRAFT_S is tucked
+# away with Claude Code's own stash (Ctrl+S), which puts it back after the next message: tested in tmux and Terminal.
+PRESS_EVERY_S, PRESS_MAX, DRAFT_S = 5, 4, 60
+MENU = re.compile(r'\s*\d+[.)]\s')                            # "1. Yes": a question is waiting for the pilot, not a draft
 TERMINAL_PRESS = '''on run argv
 	set wanted to item 1 of argv
 	set stepName to item 2 of argv
+	set expected to item 3 of argv
 	tell application "Terminal"
 		repeat with i from 1 to (count of windows)
 			set n to 0
@@ -1036,9 +1041,28 @@ TERMINAL_PRESS = '''on run argv
 								end if
 								return "gone"
 							end if
-							repeat with c in (characters 2 thru -1 of (l & " "))
-								if (contents of c) is not in {" ", tab, (character id 160)} then return "draft"
+							set t to ""
+							if (count of l) > 1 then set t to text 2 thru -1 of l
+							repeat while t is not "" and (character 1 of t) is in {" ", tab, (character id 160)}
+								if (count of t) is 1 then
+									set t to ""
+								else
+									set t to text 2 thru -1 of t
+								end if
 							end repeat
+							repeat while t is not "" and (character -1 of t) is in {" ", tab, (character id 160)}
+								if (count of t) is 1 then
+									set t to ""
+								else
+									set t to text 1 thru -2 of t
+								end if
+							end repeat
+							if t is not "" then
+								if s contains "draft stashed" then return "stash in use"
+								if stepName is not "stash" or t is not expected then return "draft:" & t
+								do script (character id 19) & "/compact" in tab j of window i
+								return "sent"
+							end if
 							do script "/compact" in tab j of window i
 							return "sent"
 						end if
@@ -1052,20 +1076,87 @@ TERMINAL_PRESS = '''on run argv
 end run'''
 
 
-def box_empty(screen: str):
-    """Is Claude Code's input box (the last line that starts with its prompt mark) empty? None: no box on screen."""
+def box_text(screen: str):
+    """What is in Claude Code's input box (the last line that starts with its prompt mark)? None: no box on screen."""
     for line in reversed(screen.splitlines()):
         if line.startswith('\u276f'):
-            return not line[1:].replace('\u00a0', ' ').strip()
+            return line[1:].replace('\u00a0', ' ').strip()
     return None
 
 
+def box_empty(screen: str):
+    t = box_text(screen)
+    return None if t is None else not t
+
+
+def press_background(job: str, known: str) -> str:
+    """A window Claude Code runs in its background host has no terminal of its own: go in with `claude attach`, as the
+    pilot would, enter /compact, and leave with Ctrl+Z. Anyone else who has it open stays attached (tested)."""
+    import fcntl
+    import pty
+    import select
+    import shutil
+    import signal
+    import struct
+    import termios
+    exe = shutil.which('claude') or str(Path.home() / '.local' / 'bin' / 'claude')
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE_CODE_SESSION', 'CLAUDECODE', 'TMUX'))}
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            os.chdir(str(Path.home()))
+            os.execvpe(exe, [exe, 'attach', job], dict(env, TERM='xterm-256color', COLUMNS='140', LINES='45'))
+        finally:
+            os._exit(1)
+    buf = b''
+
+    def pump(secs):
+        nonlocal buf
+        end = time.time() + secs
+        while time.time() < end:
+            if select.select([fd], [], [], 0.2)[0]:
+                try:
+                    buf += os.read(fd, 65536)
+                except OSError:
+                    return
+    try:
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 45, 140, 0, 0))
+        pump(5)
+        text = re.sub(r'\x1b\[[0-9;?<>=]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)', '', buf.decode('utf-8', 'replace'))
+        if '\u276f' not in text:
+            return 'no box'
+        box = re.split(r'[\r\n\u2500]', text.rsplit('\u276f', 1)[1], maxsplit=1)[0].replace('\u00a0', ' ').strip()
+        if box and 'draft stashed' in text:
+            return 'stash in use'
+        if box and box != known:
+            return 'draft:' + box
+        if box:
+            os.write(fd, b'\x13')
+            pump(0.6)
+        os.write(fd, b'/compact')
+        pump(0.6)
+        os.write(fd, b'\r')
+        pump(3)
+        os.write(fd, b'\x1a')
+        pump(1)
+        return 'sent'
+    except OSError as e:
+        return f'attach: {type(e).__name__}'
+    finally:
+        try:
+            os.kill(pid, signal.SIGTERM)                          # the attached view only; the session keeps running
+            os.close(fd)
+            os.waitpid(pid, 0)
+        except OSError:
+            pass
+
+
 def window_process(sid: str):
-    """(pid, tty) of this window's live Claude Code process, from its own session record; (0, '') when not found."""
+    """(pid, tty, background job) of this window's live Claude Code process, from its own session record."""
     try:
         files = list(CLAUDE_SESSIONS.glob('*.json'))
     except OSError:
-        return 0, ''
+        return 0, '', ''
     for f in files:
         try:
             j = json.loads(f.read_text())
@@ -1076,12 +1167,14 @@ def window_process(sid: str):
             tty = subprocess.run(['ps', '-o', 'tty=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        return pid, ('/dev/' + tty if tty and not tty.startswith('?') else '')
-    return 0, ''
+        job = str(j['jobId']) if j.get('kind') == 'bg' or j.get('jobId') else ''
+        return pid, ('/dev/' + tty if tty and not tty.startswith('?') else ''), (job if job and job != 'None' else '')
+    return 0, '', ''
 
 
-def press_compact(tty: str) -> str:
-    """Enter /compact in the terminal on `tty`: 'sent', 'draft' (something is typed there: left alone), or why not."""
+def press_compact(tty: str, known: str = '') -> str:
+    """Enter /compact in the terminal on `tty`: 'sent', 'draft:<text>' (something is in the box), or why not. `known`:
+    text that has sat there unchanged; if the box still holds exactly that, it is stashed first and comes back after."""
     if os.environ.get('TMUX') and os.environ.get('TMUX_PANE'):
         t = ['tmux', '-S', os.environ['TMUX'].split(',')[0]]
         pane = os.environ['TMUX_PANE']
@@ -1089,9 +1182,17 @@ def press_compact(tty: str) -> str:
         try:
             if run('display-message', '-p', '-t', pane, '#{pane_tty}').stdout.strip() != tty:
                 return 'no pane'
-            empty = box_empty(run('capture-pane', '-p', '-t', pane).stdout)
-            if not empty:
-                return 'no box' if empty is None else 'draft'
+            screen = run('capture-pane', '-p', '-t', pane).stdout
+            box = box_text(screen)
+            if box is None:
+                return 'no box'
+            if box and 'draft stashed' in screen:
+                return 'stash in use'
+            if box and box != known:
+                return 'draft:' + box
+            if box:
+                run('send-keys', '-t', pane, 'C-s')
+                time.sleep(0.5)
             run('send-keys', '-t', pane, '-l', '/compact')
             time.sleep(0.3)
             return 'sent' if run('send-keys', '-t', pane, 'Enter').returncode == 0 else 'tmux failed'
@@ -1101,10 +1202,13 @@ def press_compact(tty: str) -> str:
         return 'no way in'
     # No timeout: killing osascript mid-request crashed Terminal four times (termbg.py, 2026-10-05).
     def ask(step):
-        r = subprocess.run(['osascript', '-e', TERMINAL_PRESS, tty, step], capture_output=True, text=True,
+        r = subprocess.run(['osascript', '-e', TERMINAL_PRESS, tty, step, known], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL)
         return r.stdout.strip() or ('error: ' + r.stderr.strip()[:120])
-    out = ask('type')
+    out = ask('stash' if known else 'type')
+    if out == 'no tab':                                       # windows being reordered can hide one for a moment
+        time.sleep(2)
+        out = ask('stash' if known else 'type')
     if out == 'sent':                                         # text and Enter arriving together can be taken for a paste,
         for _ in range(3):                                    # which leaves the text in the box: then press Enter alone,
             time.sleep(1.2)                                   # and only if the box holds exactly our own /compact
@@ -1130,13 +1234,20 @@ def press(sid: str) -> str:
         time.sleep(0.25)
     else:
         return 'busy'
-    pid, tty = window_process(sid)
-    out = press_compact(tty) if tty else 'no terminal'
-    if out != 'draft' or st['fired'].get('pressed') != 'draft':
-        _wake_log(sid, [('/compact', out)])
+    pid, tty, job = window_process(sid)
+    seen = st['fired'].get('draft') or ['', 0]
+    known = seen[0] if seen[0] and time.time() - seen[1] >= DRAFT_S and not MENU.match(seen[0]) else ''
+    out = press_background(job, known) if job else press_compact(tty, known) if tty else 'no terminal'
+    box, out = (out[6:], 'draft') if out.startswith('draft:') else ('', out)
+    if out == 'sent' and known:
+        _wake_log(sid, [('/compact', 'sent; the text in the box was tucked away and comes back')])
+    elif out == 'sent' or st['fired'].get('pressed') != out:
+        _wake_log(sid, [('/compact', out)])                    # a state that only repeats is logged once
     st = read_session(sid)
     if wants_compact(st):
         st['fired']['pressed'] = out
+        if out == 'draft':
+            st['fired']['draft'] = [box, seen[1] if box == seen[0] and seen[1] else time.time()]
         if out == 'sent':
             st['fired']['presses'] = st['fired'].get('presses', 0) + 1
             st['fired']['pressed_at'] = time.time()
@@ -1154,7 +1265,8 @@ def start_press(sid: str, now: float = None) -> bool:
     try:
         private_dir(f.parent)
         if f.exists():
-            if now - f.stat().st_mtime < PRESS_EVERY_S:
+            wait = {'draft': 15, 'no tab': 60, 'no terminal': 60, 'stash in use': 60}.get(st['fired'].get('pressed'), PRESS_EVERY_S)
+            if now - f.stat().st_mtime < wait:
                 return False
             try:
                 os.kill(int(f.read_text() or 0) or -999999, 0)
@@ -1274,6 +1386,9 @@ def bang(st: dict, event: dict, now: float) -> str:
     return f"\x1b[1;38;2;{c[0]};{c[1]};{c[2]}m{BANG}\x1b[0m"
 
 
+STALLED_S = 300
+
+
 def zone(event: dict, now: float = None) -> str:
     """Cope's spot on the status line, for THIS window ('' when cope is off here). A new session first shows the tokens
     used and the limit either side of the recycle icon; they fold away (brand.intro_progress / morph) to the icon and a
@@ -1291,6 +1406,11 @@ def zone(event: dict, now: float = None) -> str:
     if 'limit' in st['fired'] and not wants_compact(st) and tp and not compacted_since_limit(st) and out_of_room(Path(tp)):
         st['fired']['stuck'] = now                              # 'Prompt is too long' ends a turn without a Stop hook
         write_session(sid, st)
+    if 'limit' in st['fired'] and not wants_compact(st) and tp and not compacted_since_limit(st) \
+            and now - st['fired']['limit'] > STALLED_S and window_status(sid) == 'idle' \
+            and now - Path(tp).stat().st_mtime > STALLED_S:
+        st['fired']['ready'] = now                              # the turn was stopped (Esc, an error) before the dance
+        write_session(sid, st)                                  # ended, so no Stop hook ran: the restart does the dance
     start_press(sid, now)                                       # the backstop: every window, every second
     light = sun_slot(st, tokens, cfg['limit'], now) + bang(st, event, now)
     intro = brand.intro_progress(f"intro:{sid}", now)

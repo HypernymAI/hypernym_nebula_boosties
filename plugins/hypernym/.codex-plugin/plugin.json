@@ -1,6 +1,6 @@
 {
   "name": "hypernym",
-  "version": "0.7.130",
+  "version": "0.7.131",
   "description": "Dropship (your agents message each other and send files and secrets) and cope (full windows compact and carry on by themselves). No sign-in needed. Optional, by invitation: repo analysis.",
   "author": {
     "name": "Hypernym"
